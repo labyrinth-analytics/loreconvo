@@ -397,7 +397,7 @@ LoreConvo is **local-first**. All data lives in `~/.loreconvo/sessions.db` on yo
 - **Data collected:** Session titles, summaries, tags, surface identifiers, project names, and skill names you provide when saving. No telemetry, usage analytics, or identifiers are collected automatically.
 - **Storage:** SQLite database at `~/.loreconvo/sessions.db`. No cloud storage. Override the path with the `LORECONVO_DB` environment variable.
 - **Third-party sharing:** None by default. Data leaves your machine only if you enable optional AI summarization. Setting `LORECONVO_ANTHROPIC_API_KEY` sends a bounded, secret-redacted transcript excerpt or summary to the Anthropic API under that key. Background summaries (Pro), post-turn capture (Pro) and `save_session(summarize=True)` go to the LLM provider you configure: Anthropic by default, or an OpenAI-compatible endpoint or local Ollama server you select, under that provider's own `LORECONVO_<ID>_API_KEY`. With a model on your own computer the text goes only to that local service; with a remote provider a redacted excerpt goes to that provider and its data-handling terms apply. Redaction is best effort. The generic `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are never read. Leave every key unset and everything stays local.
-- **Network calls:** At MCP server startup LoreConvo fetches the license revocation list (a static public file at `https://labyrinthanalyticsconsulting.com/revocations.lrl`) in a background thread, at most once per 24 hours. This is a plain GET: no license key, email, purchase ID, or machine identifier is sent, and a failed fetch is ignored. Set `LORE_REVOCATION_REFRESH=0` to disable it.
+- **Network calls:** At MCP server startup LoreConvo fetches the license revocation list (a static public file at `https://labyrinthanalyticsconsulting.com/revocations.lrl`) in a background thread, at most once per 24 hours. This is a plain GET: no license key, email, purchase ID, or machine identifier is sent, and a failed fetch is ignored. This check is part of license validation and cannot be switched off in settings. It sends nothing that identifies you or your license; like any web request, the server host can see your IP address. If the file cannot be reached, nothing changes and the product keeps working.
 - **Retention:** Data is kept in your local .loreconvo/ directory. Use the `set_session_expiry` MCP tool to set a TTL for automatic cleanup, or `delete_session` to manually delete sessions.
 - **Contact:** info@labyrinthanalyticsconsulting.com
 
@@ -466,8 +466,9 @@ The script auto-discovers the database at `~/.loreconvo/sessions.db` (or pass `-
   that lists it. When the server starts, LoreConvo also
   downloads a small public revocation list from
   labyrinthanalyticsconsulting.com in the background, at most once a day.
-  Nothing about you, your license or your sessions is sent. To stop the daily
-  download, set `LORE_REVOCATION_REFRESH=0`.
+  Nothing about you, your license or your sessions is sent. This check is a
+  fixed part of license validation and cannot be switched off in settings; if
+  the file cannot be reached, nothing changes and LoreConvo keeps working.
 - If an older setup saved sessions with a surface name LoreConvo no longer
   accepts, a one-time migration script can convert them. It starts as a dry
   run and takes a verified backup before it changes anything.

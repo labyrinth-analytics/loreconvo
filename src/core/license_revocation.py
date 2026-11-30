@@ -507,15 +507,12 @@ def refresh_cache_async(product: str = "") -> None:
 
     Called once at MCP server startup and by the ``license status`` command.
     Never blocks and never raises. Refresh is skipped if:
-    - LORE_REVOCATION_REFRESH=0 is set
+    - No bundled list is present (no seq anchor)
     - The cache is fresh (younger than 24h and not future-dated)
 
     The refresh makes one unauthenticated GET of a static public file.
     No key, email, purchase_id, or machine identifier is sent.
     """
-    if os.environ.get("LORE_REVOCATION_REFRESH", "").strip() == "0":
-        return
-
     prod = product or _derive_product()
 
     # Load bundled list to get the seq anchor.

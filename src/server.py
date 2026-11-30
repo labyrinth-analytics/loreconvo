@@ -2594,7 +2594,7 @@ def main():
     _start_background_coverage_check()
 
     # Revocation list refresh: one unauthenticated GET at startup (daemon
-    # thread, fail-open, LORE_REVOCATION_REFRESH=0 disables). Never blocks.
+    # thread, fail-open, no opt-out). Never blocks.
     try:
         from core.license_revocation import refresh_cache_async
         refresh_cache_async("loreconvo")
