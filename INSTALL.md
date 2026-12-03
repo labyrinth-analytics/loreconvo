@@ -569,7 +569,7 @@ and the request LoreConvo sends is exactly what earlier versions sent.
         "model": "my-model",
         "extra_body": {"store": false, "reasoning_effort": "low"},
         "max_input_chars": 40000,
-        "max_output_tokens": 1024,
+        "max_output_tokens": 4096,
         "timeout_s": 60
       }
     }
@@ -585,6 +585,7 @@ Then set `LORECONVO_MY_PROVIDER_API_KEY` in the environment. Rules:
 - Limits: `max_input_chars` 1000 to 2000000, `max_output_tokens` 64 to 8192, `timeout_s` 1 to 300.
 - A backend id matches `^[a-z][a-z0-9-]{0,31}$`, may not reuse a built-in id, and may not derive a built-in key name (so `anthropic` is rejected). Keys are read only from the environment, never from `config.json`.
 - Daily cap (`LORECONVO_SUMMARIZER_DAILY_CAP`) and the per-session retry budget apply to every backend.
+- The default output limit is 4096 tokens so reasoning models are not cut off; a reply that stops at the token limit is logged as `truncated_max_tokens` and never stored as a summary.
 
 **Reasoning models** (for example `qwen3.5`) can spend the whole output budget on hidden reasoning
 and return nothing. LoreConvo reports this as `reasoning_exhausted_output` in the log. Fix it with a

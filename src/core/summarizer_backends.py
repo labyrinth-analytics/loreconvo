@@ -132,7 +132,7 @@ BUILTIN_BACKENDS = {
         key_env=SUMMARIZER_API_KEY_ENV,
         extra_body={},
         max_input_chars=40000,
-        max_output_tokens=1024,
+        max_output_tokens=4096,
         timeout_s=60,
     ),
     "ollama-local": SummarizerBackend(
@@ -143,7 +143,7 @@ BUILTIN_BACKENDS = {
         key_env=derive_key_env("ollama-local"),
         extra_body={},
         max_input_chars=40000,
-        max_output_tokens=1024,
+        max_output_tokens=4096,
         timeout_s=120,
         key_optional=True,
     ),
@@ -523,8 +523,25 @@ def _parse_summary_json(text):
     return result
 
 
+def is_truncated(backend, data):
+    """True when the provider says the output hit the token ceiling (SH-107800).
+
+    ``data`` is the already-decoded response dict. Every shape is guarded."""
+    if not isinstance(data, dict):
+        return False
+    if backend.protocol == PROTOCOL_ANTHROPIC:
+        return data.get("stop_reason") == "max_tokens"
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return False
+    return choices[0].get("finish_reason") == "length"
+
+
 def parse_response(backend, body):
-    return _parse_summary_json(_extract_text(backend, body))
+    data = _decode_body(body)
+    if is_truncated(backend, data):
+        raise BackendResponseError("truncated_max_tokens")
+    return _parse_summary_json(_extract_data_text(backend, data))
 
 
 def call(backend, api_key, prompt, excerpt):
@@ -545,16 +562,24 @@ def _strip_unsafe_chars(text):
 SYNC_TIMEOUT_CAP_S = 30
 
 
-def _extract_text(backend, body):
+def _decode_body(body):
     try:
         data = json.loads(body)
     except ValueError:
         raise BackendResponseError("non_json_body") from None
     if not isinstance(data, dict):
         raise BackendResponseError("non_object_body")
+    return data
+
+
+def _extract_data_text(backend, data):
     if backend.protocol == PROTOCOL_ANTHROPIC:
         return _extract_anthropic_text(data)
     return _extract_openai_text(data)
+
+
+def _extract_text(backend, body):
+    return _extract_data_text(backend, _decode_body(body))
 
 
 def call_text(backend, api_key, prompt, excerpt, *, max_chars):

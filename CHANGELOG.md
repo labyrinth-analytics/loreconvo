@@ -1,5 +1,21 @@
 # LoreConvo Changelog
 
+## Unreleased
+
+### Fixed
+
+- SH-107800: summarizer output truncation. The built-in `anthropic-haiku` and
+  `ollama-local` backends now default `max_output_tokens` to 4096 (was 1024),
+  so a reasoning model's hidden reasoning tokens no longer exhaust the budget
+  (measured 27% failures at 1024, about 0% at 4096). The JSON summary path now
+  checks the provider's stop signal first (`stop_reason` `max_tokens` for
+  anthropic-messages, `finish_reason` `length` for openai-chat) via the new
+  `is_truncated()` helper and raises `truncated_max_tokens`, which takes
+  precedence over `reasoning_exhausted_output`, `no_text_content` and
+  `invalid_json`. A truncated reply is logged as
+  `api_error:BackendResponseError:truncated_max_tokens` and never stored as a
+  summary. Plain-text calls (post-turn capture) are unchanged.
+
 ## v0.13.0 (2026-11-27)
 
 ### Added
