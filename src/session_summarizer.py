@@ -32,11 +32,11 @@ from pathlib import Path
 # Import _open_conn from storage_core. Try relative import first (package
 # context), fall back to absolute import (monorepo-root test context).
 try:
-    from .core.storage_core import _open_conn, redact_parsed_session, redact_text
+    from .core.storage_core import _open_conn, redact_parsed_session, redact_for_remote
     from .core.verbatim import open_authorized_transcript
     from .core import summarizer_backends as _backends
 except ImportError:
-    from core.storage_core import _open_conn, redact_parsed_session, redact_text
+    from core.storage_core import _open_conn, redact_parsed_session, redact_for_remote
     from core.verbatim import open_authorized_transcript
     from core import summarizer_backends as _backends
 
@@ -451,7 +451,7 @@ def summarize_session(session_id: str, transcript_path: str = None) -> bool:
                     transcript_text = transcript.read()
                 # SH-105853: redact before the cut (a key straddling it would
                 # otherwise survive as an unmatchable prefix).
-                transcript_text = redact_text(transcript_text)[:backend.max_input_chars]
+                transcript_text = redact_for_remote(transcript_text)[:backend.max_input_chars]
             except Exception as exc:
                 log.warning("Could not read authorized transcript: %s", type(exc).__name__)
                 transcript_text = row["summary"] or ""
@@ -464,7 +464,7 @@ def summarize_session(session_id: str, transcript_path: str = None) -> bool:
             return False
 
         # SH-105853: never send a raw secret to the API.
-        transcript_text = redact_text(transcript_text)
+        transcript_text = redact_for_remote(transcript_text)
 
         # Call the configured backend. Log only the validated id/model and the
         # error class + status -- never the URL, key, or provider error text.

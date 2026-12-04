@@ -54,6 +54,24 @@ def redact_text(text):
     return _secret_redaction.redact_secrets(text)[0]
 
 
+_HOME_PATH_RE = re.compile(
+    r"(?i)(/Users/|/home/|[A-Z]:\\Users\\)[^/\\\s\"'`:;,)\]]+")
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
+def redact_for_remote(text):
+    """redact_text plus home-directory user names and email addresses.
+
+    SH-108034: redact_text is secrets-only on purpose -- it also guards every
+    DB write, where rewriting paths/emails would damage local recall. Text
+    leaving the machine for a remote summarizer gets this stricter scrub.
+    """
+    text = redact_text(text)
+    marker = _secret_redaction.REDACTION_MARKER
+    text = _HOME_PATH_RE.sub(lambda m: m.group(1) + marker, text)
+    return _EMAIL_RE.sub(marker, text)
+
+
 def redact_json_text(text):
     """Redact string values inside a JSON-encoded field.
 
