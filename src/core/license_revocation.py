@@ -30,7 +30,7 @@ from typing import Optional
 # abuse of the other. Rotation: ship a release appending the new key, publish
 # a list signed by the new key.
 _REVOKE_PUBKEYS_B64 = (
-    "TPVdyHhQcPDOocgLtaGVNJM8Vk1bT9sRxH4XknuMSNY=",
+    "ixlvxl4j3c7JaFjlZoxfqnTiDsq/WlXPwhLeSc2zvMY=",
 )
 
 # Maximum seq ahead of the bundled list's seq that a fetched/cached list may have.
