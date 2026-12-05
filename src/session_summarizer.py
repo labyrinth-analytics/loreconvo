@@ -68,6 +68,26 @@ Respond in this exact JSON format (no other text):
   "open_questions": ["..."]
 }"""
 
+# SH-106542 / SH-108071: candidate prompt v2, same JSON shape and five fields.
+# NOT used by the product until the Task 1 paired measurement passes its fixed
+# decision rule; the bench arms read it by name. If the gate fails this
+# constant is deleted in the closing commit.
+_SUMMARY_PROMPT_V2 = """You are a session memory assistant. Given a Claude Code session transcript, extract:
+1. A concise title (max 80 chars)
+2. A summary of what was accomplished (4-8 sentences). Keep exact names, numbers, versions, file paths and dates, and the final choice together with the alternatives that were rejected. Do not copy credentials.
+3. Key decisions made (bullet list, max 5)
+4. Artifacts created or modified (bullet list, file paths when known)
+5. Open questions remaining (bullet list, max 3)
+
+Respond in this exact JSON format (no other text):
+{
+  "title": "...",
+  "summary": "...",
+  "decisions": ["..."],
+  "artifacts": ["..."],
+  "open_questions": ["..."]
+}"""
+
 
 def _setup_logging() -> None:
     _LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
