@@ -1,0 +1,21 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "loreconvo",
+  "displayName": "LoreConvo",
+  "description": "Cross-session memory for your AI agent. Saves decisions, artifacts, and open questions locally, then recalls them in any future session.",
+  "version": "0.13.0",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Labyrinth Analytics Consulting",
+    "url": "https://labyrinthanalyticsconsulting.com"
+  },
+  "homepage": "https://labyrinthanalyticsconsulting.com",
+  "repository": "https://github.com/labyrinth-analytics/loreconvo",
+  "license": "BUSL-1.1",
+  "keywords": ["memory", "sessions", "recall", "context", "mcp", "claude", "decisions"],
+  "suggestedPrompts": [
+    "What did we decide about this project last week?",
+    "Save this session to LoreConvo with a summary of the decisions we made.",
+    "Show my 5 most recent LoreConvo sessions."
+  ]
+}

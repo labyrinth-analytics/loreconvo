@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "loreconvo": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "loreconvo[server]",
+        "loreconvo"
+      ]
+    }
+  }
+}
