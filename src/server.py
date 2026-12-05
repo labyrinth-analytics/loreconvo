@@ -58,6 +58,7 @@ from core.tool_groups import (
     classify_tool as _classify_tool,
     resolve_enabled_groups as _resolve_enabled_groups,
 )
+from core.summarizer_backends import BackendResponseError
 from core.license import get_license_status, LORECONVO_UPGRADE_URL
 from core.onboard_tool import run_onboard as _run_onboard, _config_path as _onboard_config_path
 from core.timeutil import parse_iso_utc
@@ -190,7 +191,10 @@ def _compress_summary(raw_summary: str) -> str:
             max_chars=8192,
         )
     except Exception as exc:
-        logger.debug("summary compression skipped: %s", type(exc).__name__)
+        if isinstance(exc, BackendResponseError):
+            logger.debug("summary compression skipped: %s (%s)", type(exc).__name__, exc)
+        else:
+            logger.debug("summary compression skipped: %s", type(exc).__name__)
         return raw_summary
 
 

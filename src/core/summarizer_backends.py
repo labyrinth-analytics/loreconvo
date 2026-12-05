@@ -584,21 +584,22 @@ def _extract_data_text(backend, data):
     return _extract_openai_text(data)
 
 
-def _extract_text(backend, body):
-    return _extract_data_text(backend, _decode_body(body))
-
-
 def call_text(backend, api_key, prompt, excerpt, *, max_chars):
     """One plain-text attempt: build, send, extract, sanitize. Never returns "".
 
     Output contract (SH-107219): stripped; control characters other than
     newline and tab, and Unicode format characters (bidi, zero-width), removed; empty after that -> BackendResponseError
-    ("empty_text"); longer than max_chars -> truncated. Raises
+    ("empty_text"); longer than max_chars -> truncated. A reply the provider
+    reports as cut at the token ceiling (SH-107910) raises BackendResponseError
+    ("truncated_max_tokens") before extraction and is never returned. Raises
     BackendConfigError, BackendTransportError or BackendResponseError;
     never retries.
     """
     req = build_request(backend, api_key, prompt, excerpt)
-    text = _extract_text(backend, _send(backend, req))
+    data = _decode_body(_send(backend, req))
+    if is_truncated(backend, data):
+        raise BackendResponseError("truncated_max_tokens")
+    text = _extract_data_text(backend, data)
     text = _strip_unsafe_chars(text).strip()
     if not text:
         raise BackendResponseError("empty_text")

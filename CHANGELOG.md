@@ -20,7 +20,11 @@
   precedence over `reasoning_exhausted_output`, `no_text_content` and
   `invalid_json`. A truncated reply is logged as
   `api_error:BackendResponseError:truncated_max_tokens` and never stored as a
-  summary. Plain-text calls (post-turn capture) are unchanged.
+  summary.
+- SH-107910: the plain-text summarizer path (summary compression in
+  `save_session` and post-turn capture) now rejects provider-truncated replies
+  as `truncated_max_tokens` and keeps the raw text instead of storing a cut-off
+  summary. The debug log names the failure reason code.
 
 ## v0.13.0 (2026-11-27)
 
