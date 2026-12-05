@@ -66,6 +66,7 @@ from core.session_id_resolver import resolve_session_id, resolve_session_ids
 from core import trust_framing
 from core.storage_core import ALLOWED_SURFACES
 from compat_check import check as _compat_check, emit_startup_warnings as _compat_emit
+from update_check import cached_status as _update_status, start_background_check as _start_update_check
 
 
 _EGG_INFO_CANDIDATES = (
@@ -2117,6 +2118,7 @@ def get_server_info() -> dict:
     data_dir = Path(_get_db().config.db_path).parent
     breadcrumb_path = data_dir / "hook_failure.json"
     result_copy["hook_saves_failing"] = breadcrumb_path.exists()
+    result_copy["update_check"] = _update_status(result_copy.get("product_version"))
     return result_copy
 
 
@@ -2570,7 +2572,8 @@ def main():
             print(f"Schema validation FAILED: {exc}", file=sys.stderr)
             sys.exit(1)
 
-    _compat_emit(_compat_check())
+    _compat_result = _compat_check()
+    _compat_emit(_compat_result)
     _check_egg_info_conflict()
 
     # Apply tool group gating before starting the server.
@@ -2604,6 +2607,9 @@ def main():
         refresh_cache_async("loreconvo")
     except Exception:
         pass
+
+    # SH-108123: PyPI update check on a daemon thread; never blocks startup.
+    _start_update_check(_compat_result.get("product_version"))
 
     try:
         mcp.run(transport="stdio")

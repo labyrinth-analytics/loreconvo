@@ -760,12 +760,24 @@ If you see this banner, upgrade to the latest version:
 # Update your Claude Code config to pin the latest version
 claude mcp add --scope user \
   loreconvo -- \
-  uvx --from loreconvo[server]==0.12.0 loreconvo
+  uvx --from loreconvo[server]==0.13.0 loreconvo
 ```
 
-(Replace `0.12.0` with the actual latest version -- check `https://pypi.org/project/loreconvo/`.)
+The pin above is the version current when this guide was generated; check `https://pypi.org/project/loreconvo/` for newer releases.
 
 Then restart Claude Code or Desktop. The server will no longer hard-exit on idle.
+
+**Update check (new releases)**
+
+When the server starts, it asks PyPI once for the latest LoreConvo version. If a
+newer release exists, it writes one line to the server's stderr log that names
+the version and shows how to change your pin. The check sends one plain GET to
+the PyPI JSON API with a generic User-Agent and no identifiers. It runs in the
+background and never delays startup. `get_server_info` reports the result under
+`update_check`.
+
+To turn the check off, set `LORECONVO_DISABLE_UPDATE_CHECK=1` in the server's
+environment. With it set, no network call is made at all.
 
 **Duplicate LoreConvo instances (Claude Desktop spawning 2+ servers)**
 

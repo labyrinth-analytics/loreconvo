@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- SH-108123: startup update check. `src/update_check.py` makes one GET to the
+  PyPI JSON API (`urllib`, User-Agent `loreconvo-update-check`, no query params
+  or identifiers) on a daemon thread, caches the result in-process, and writes
+  one stderr line when a newer X.Y.Z exists. Failures and timeouts return
+  `reason: unavailable` and never raise. `LORECONVO_DISABLE_UPDATE_CHECK=1|true`
+  disables it with no network call. `get_server_info` gains an `update_check`
+  key. Wired in `server.main()` after the revocation refresh.
+
 ### Fixed
 
 - SH-108039: the built-in `ollama-local` summarizer no longer times out on long

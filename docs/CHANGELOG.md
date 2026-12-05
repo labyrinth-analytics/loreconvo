@@ -4,6 +4,17 @@ What changed in each release, written for users (not developers).
 
 ---
 
+## Unreleased
+
+### Added
+
+- LoreConvo now checks once at startup whether a newer version has been
+  released. If one has, it writes a single line to the server log that shows
+  how to update your version pin. The check is a plain request to PyPI and
+  sends no information about you. It runs in the background, so it never slows
+  startup. To turn it off, set `LORECONVO_DISABLE_UPDATE_CHECK=1`. INSTALL.md,
+  "Update check", has the details.
+
 ## v0.13.0 (2026-11-27)
 
 ### Added
