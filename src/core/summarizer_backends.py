@@ -64,6 +64,7 @@ _OVERLAY_FIELDS = frozenset({
     "protocol", "base_url", "model", "extra_body", "max_input_chars",
     "max_output_tokens", "timeout_s", "max_tokens_field", "key_optional",
 })
+LOCAL_TIMEOUT_S = 600  # SH-108039: local models are slow; loopback default/built-in
 _MAX_BODY_BYTES = 1024 * 1024
 _MAX_EXTRA_STR_LEN = 256
 _ANTHROPIC_VERSION = "2023-06-01"
@@ -141,10 +142,12 @@ BUILTIN_BACKENDS = {
         base_url="http://127.0.0.1:11434/v1",
         model="llama3.1",
         key_env=derive_key_env("ollama-local"),
-        extra_body={},
+        # SH-108039: built-in only (not run through _validate_extra_body).
+        extra_body={"reasoning_effort": "none", "think": False,
+                    "options": {"num_ctx": 32768}},
         max_input_chars=40000,
         max_output_tokens=4096,
-        timeout_s=120,
+        timeout_s=LOCAL_TIMEOUT_S,
         key_optional=True,
     ),
 }
@@ -256,8 +259,11 @@ def validate_backend(backend_id, raw):
         raw.get("max_input_chars", _DEFAULTS.max_input_chars), 1000, 2000000, "max_input_chars")
     max_output_tokens = _int_in_range(
         raw.get("max_output_tokens", _DEFAULTS.max_output_tokens), 64, 8192, "max_output_tokens")
+    local = (protocol == PROTOCOL_OPENAI
+             and urllib.parse.urlsplit(base_url).hostname in _LOOPBACK_HOSTS)
     timeout_s = _number_in_range(
-        raw.get("timeout_s", _DEFAULTS.timeout_s), 1, 300, "timeout_s")
+        raw.get("timeout_s", LOCAL_TIMEOUT_S if local else _DEFAULTS.timeout_s),
+        1, 900 if local else 300, "timeout_s")
 
     max_tokens_field = raw.get("max_tokens_field", "max_tokens")
     if max_tokens_field not in MAX_TOKENS_FIELDS:

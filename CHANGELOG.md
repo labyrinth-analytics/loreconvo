@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- SH-108039: the built-in `ollama-local` summarizer no longer times out on long
+  transcripts. Its timeout is now 600 s (was 120 s), and it sends
+  `reasoning_effort: none`, `think: false` and `num_ctx: 32768` so the model
+  does not spend the budget thinking and Ollama does not truncate the input.
+  Overlay backends on a loopback `http://` URL now default `timeout_s` to 600
+  and accept up to 900; other backends keep default 60 and a 300 maximum.
 - SH-107800: summarizer output truncation. The built-in `anthropic-haiku` and
   `ollama-local` backends now default `max_output_tokens` to 4096 (was 1024),
   so a reasoning model's hidden reasoning tokens no longer exhaust the budget

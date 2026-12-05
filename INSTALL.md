@@ -531,7 +531,7 @@ claude mcp add --scope user \
 
 - **Pro license required.** The worker checks your Pro license before making API calls.
 - **No `anthropic` package needed.** Summarization uses LoreConvo's built-in HTTP client.
-- **API key required.** Set `LORECONVO_ANTHROPIC_API_KEY` in your environment. The generic `ANTHROPIC_API_KEY` is not used. Post-turn capture follows the summarizer backend selected below; with the default backend it calls Anthropic. The worker waits up to 5 s for Anthropic and up to the backend's `timeout_s` (120 s for `ollama-local`) otherwise; it runs detached, one inference at a time, so a slow local model never blocks your turn.
+- **API key required.** Set `LORECONVO_ANTHROPIC_API_KEY` in your environment. The generic `ANTHROPIC_API_KEY` is not used. Post-turn capture follows the summarizer backend selected below; with the default backend it calls Anthropic. The worker waits up to 5 s for Anthropic and up to the backend's `timeout_s` (600 s for `ollama-local`) otherwise; it runs detached, one inference at a time, so a slow local model never blocks your turn.
 
 **Queue cleanup:** Queue entries older than 7 days are discarded automatically. If the daily cap is reached, remaining queue entries are held until the next day.
 
@@ -582,7 +582,7 @@ Then set `LORECONVO_MY_PROVIDER_API_KEY` in the environment. Rules:
 - `protocol` is `openai-chat` or `anthropic-messages` (for the latter, `base_url` is the complete Messages endpoint).
 - `base_url` must be `https://`. Plain `http://` is accepted only for `127.0.0.1`, `::1` or `localhost`, and those loopback targets bypass any `HTTP(S)_PROXY`. No userinfo, query or fragment. HTTP redirects are refused, so a key is never forwarded to another host.
 - `extra_body` may contain only `store`, `reasoning_effort`, `temperature`, `top_p` and `seed`, with plain values. `max_tokens_field` may be `max_tokens` (default) or `max_completion_tokens` for endpoints that require the newer name.
-- Limits: `max_input_chars` 1000 to 2000000, `max_output_tokens` 64 to 8192, `timeout_s` 1 to 300.
+- Limits: `max_input_chars` 1000 to 2000000, `max_output_tokens` 64 to 8192, `timeout_s` 1 to 300 (1 to 900 for loopback `http://` openai-chat backends, where the default is 600; other backends default to 60).
 - A backend id matches `^[a-z][a-z0-9-]{0,31}$`, may not reuse a built-in id, and may not derive a built-in key name (so `anthropic` is rejected). Keys are read only from the environment, never from `config.json`.
 - Daily cap (`LORECONVO_SUMMARIZER_DAILY_CAP`) and the per-session retry budget apply to every backend.
 - The default output limit is 4096 tokens so reasoning models are not cut off; a reply that stops at the token limit is logged as `truncated_max_tokens` and never stored as a summary.
