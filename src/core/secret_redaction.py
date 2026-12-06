@@ -17,8 +17,8 @@ REDACTION_MARKER = "[REDACTED]"
 _PEM_BODY_CHARS = r"[A-Za-z0-9+/=\s:,\-]"
 
 _PATTERNS = [
-    # AWS access key ID
-    re.compile(r"AKIA[0-9A-Z]{16}"),
+    # AWS access key ID (AKIA long-lived, ASIA temporary STS -- SH-108129)
+    re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}"),
     # Bare provider keys -- a key pasted standalone (no name=value wrapper)
     # was previously only caught inside an assignment [r4 gap]. Ordered
     # most-specific first so sk-ant- is consumed before the generic sk- match.
