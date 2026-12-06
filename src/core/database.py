@@ -27,6 +27,7 @@ from .models import (
     PersonaTag, Project, SearchResult, Session, SessionLink, SkillUsage
 )
 from . import trust_framing
+from . import memory_validity
 from . import verbatim as _verbatim
 from .storage_core import (
     SCHEMA_REVISION,
@@ -828,6 +829,7 @@ class SessionDatabase:
         self._ensure_keep_forever_schema()
         self._migrate_add_agent_context_configs()
         self._migrate_add_memory_items_table()
+        self._migrate_add_memory_validity_columns()
         self._migrate_normalize_start_date_utc()
         # Migration: clean up any rows with NULL id (bug where raw SQL
         # inserts bypassed the Session dataclass UUID generation).
@@ -1034,6 +1036,45 @@ class SessionDatabase:
             )
             return
         self._memory_items_fts_available = True
+
+    def _migrate_add_memory_validity_columns(self):
+        """Add supersede/validity columns to memory_items (SH-108208, SH-107294 Part 1).
+
+        Additive and idempotent. 'Superseded' is status='retired' AND
+        superseded_by IS NOT NULL (SQLite cannot alter the status CHECK). The
+        triggers enforce link integrity in the database; cycle freedom is
+        checked by memory_validity.validate_supersede inside BEGIN IMMEDIATE.
+        """
+        if not self._memory_items_available:
+            return
+        have = {r["name"] for r in self.conn.execute("PRAGMA table_info(memory_items)")}
+        for col in ("superseded_by", "valid_from", "valid_until"):
+            if col not in have:
+                self.conn.execute("ALTER TABLE memory_items ADD COLUMN %s TEXT" % col)
+        self.conn.executescript("""
+            CREATE INDEX IF NOT EXISTS idx_memory_items_superseded_by
+                ON memory_items(superseded_by) WHERE superseded_by IS NOT NULL;
+            CREATE TRIGGER IF NOT EXISTS memory_items_supersede_guard
+                BEFORE UPDATE OF superseded_by ON memory_items
+                WHEN NEW.superseded_by IS NOT NULL
+            BEGIN
+                SELECT RAISE(ABORT, 'invalid_supersede')
+                WHERE NEW.status != 'retired'
+                   OR NEW.superseded_by = NEW.id
+                   OR NOT EXISTS (SELECT 1 FROM memory_items t
+                                  WHERE t.id = NEW.superseded_by
+                                    AND t.project = NEW.project);
+            END;
+            CREATE TRIGGER IF NOT EXISTS memory_items_project_link_guard
+                BEFORE UPDATE OF project ON memory_items
+                WHEN NEW.project != OLD.project AND (
+                    OLD.superseded_by IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM memory_items p WHERE p.superseded_by = OLD.id))
+            BEGIN
+                SELECT RAISE(ABORT, 'invalid_supersede');
+            END;
+        """)
+        self.conn.commit()
 
     def _migrate_normalize_start_date_utc(self):
         """Normalize legacy naive-local start_date to UTC+Z format (SH-100303 r4).
@@ -3644,6 +3685,8 @@ class SessionDatabase:
         # short transaction after the session commit; never fails the save.
         if session.open_questions:
             self._mirror_open_questions_safe(session.id)
+        if session.decisions:
+            self._mirror_decisions_safe(session.id)
 
         # Index co-occurrences and auto-link related sessions (additive, non-blocking)
         try:
@@ -6405,8 +6448,14 @@ class SessionDatabase:
     def transition_memory_item(
         self, item_id: str, transition: str, reason: Optional[str] = None,
         closing_session_id: Optional[str] = None,
+        superseded_by: Optional[str] = None,
     ) -> dict:
         """Move a memory item through its lifecycle.
+
+        superseded_by (SH-108208): with transition='retire' on a decision,
+        retire AND link to the replacing item in this one transaction; refused
+        with code='invalid_supersede' if the target is missing, in another
+        project, the item itself, or would close a cycle.
 
         Validates the (item_type, transition) pair server-side before any
         write -- invalid transitions return code='invalid_transition' rather
@@ -6451,6 +6500,17 @@ class SessionDatabase:
                         "message": "The requested transition is not valid for this item's type.",
                     }
 
+                if superseded_by is not None:
+                    err = None
+                    if (item_type, transition) != ('decision', 'retire'):
+                        err = {"ok": False, "code": "invalid_supersede",
+                               "message": "superseded_by applies only to retiring a decision."}
+                    else:
+                        err = memory_validity.validate_supersede(conn, item_id, superseded_by)
+                    if err is not None:
+                        conn.execute("ROLLBACK")
+                        return err
+
                 redacted_reason = None
                 if reason:
                     redacted_reason, _ = redact_secrets(reason)
@@ -6461,6 +6521,9 @@ class SessionDatabase:
                        closed_by_session_id=?, updated_at=? WHERE id=?""",
                     (new_status, now, redacted_reason, closing_session_id, now, item_id)
                 )
+                if superseded_by is not None:
+                    conn.execute("UPDATE memory_items SET superseded_by=? WHERE id=?",
+                                 (superseded_by, item_id))
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")
@@ -6605,6 +6668,40 @@ class SessionDatabase:
             "ok": True, "created": created, "considered": len(rows),
             "skipped_blank": skipped_blank, "truncated_to_cap": truncated_to_cap,
         }
+
+    def mirror_decisions(self, session_id: str) -> dict:
+        """Mirror a session's decisions into memory_items under epoch identity.
+
+        Own short BEGIN IMMEDIATE after the session commit; epoch selection and
+        INSERT are one transaction so racing saves collide on the UNIQUE
+        (project, external_id) key and DO NOTHING (SH-108208).
+        """
+        if not self._memory_items_available:
+            return {"ok": False, "code": "memory_items_unavailable", "created": 0}
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write_context() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                created = memory_validity.mirror_session_decisions(conn, session_id, now)
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return {"ok": True, "created": created}
+
+    def _mirror_decisions_safe(self, session_id: str) -> None:
+        """A mirror failure never fails the (already committed) session save."""
+        try:
+            self.mirror_decisions(session_id)
+        except Exception as exc:
+            logger.warning("decision mirror failed for session %s (save unaffected): %s",
+                           session_id, exc)
+
+    def decision_statuses(self, sessions) -> dict:
+        """{(session_id, decision_text): memory_items row} per memory_validity."""
+        if not self._memory_items_available:
+            raise StatusLookupError("memory_items_unavailable")
+        return memory_validity.decision_statuses_for(self.conn, sessions)
 
     def _mirror_open_questions_safe(self, session_id: str) -> None:
         """Mirror after a save; a failure (BUSY, disk) never fails the save.
