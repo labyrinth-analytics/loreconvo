@@ -279,10 +279,12 @@ def save_session(
         reasoning_notes: Optional free-form text capturing the reasoning chain
             or thought process behind decisions. Blank or None leaves the
             field empty. Capped at 15000 chars.
-        summarize: If True and LORECONVO_ANTHROPIC_API_KEY is set, send the summary to
-            Claude API (Haiku) for compression before saving. Opt-in only;
-            defaults to False. Falls back to the raw summary on any API error
-            or if the key is absent. See INSTALL.md Privacy Note.
+        summarize: If True and you have chosen a summarizer provider and model
+            (LORECONVO_SUMMARIZER_API_TYPE, LORECONVO_SUMMARIZER_MODEL and
+            LORECONVO_SUMMARIZER_API_KEY), send the summary to that provider for
+            compression before saving. Opt-in only; defaults to False. Falls
+            back to the raw summary on any API error or if nothing is chosen.
+            See INSTALL.md Privacy Note.
         lore_session_id: Use this parameter for remote-devices bridge clients (e.g.,
             Cowork). The bridge drops session_id, so use lore_session_id instead. If both
             session_id and lore_session_id are provided, they must match.

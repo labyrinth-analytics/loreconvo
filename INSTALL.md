@@ -109,7 +109,7 @@ The `--env=LORECONVO_PRO=<your-license-key>` flag is optional -- omit it if you 
 | `LORECONVO_DB` | Path to your session memory database (optional) | `--env=LORECONVO_DB=/path/to/sessions.db` in the command |
 | `LORECONVO_PROJECT_PATH` | Directory to scan for MEMORY.md at session start (optional) | `--env=LORECONVO_PROJECT_PATH=/path/to/project` in the command |
 | `LORECONVO_DREAM_INJECT` | Controls whether the memory digest is injected at session start (optional) | Set to `false` to disable digest injection globally: `--env=LORECONVO_DREAM_INJECT=false` |
-| `LORECONVO_ANTHROPIC_API_KEY` | Key for the default `anthropic-haiku` backend, used by async session summaries (Pro), post-turn capture (Pro), and `save_session(summarize=True)` -- optional. Selecting another backend (below) moves all three paths to it | `--env=LORECONVO_ANTHROPIC_API_KEY=<key>` in the `claude mcp add` command. Note: this is separate from `ANTHROPIC_API_KEY`; LoreConvo uses its own key so it never interferes with your main Claude session budget. |
+| `LORECONVO_ANTHROPIC_API_KEY` | Key for the `anthropic-haiku` backend (and the deprecated implicit default, see "Choosing a summarizer provider"), used by async session summaries (Pro), post-turn capture (Pro), and `save_session(summarize=True)` -- optional. Selecting another backend (below) moves all three paths to it | `--env=LORECONVO_ANTHROPIC_API_KEY=<key>` in the `claude mcp add` command. Note: this is separate from `ANTHROPIC_API_KEY`; LoreConvo uses its own key so it never interferes with your main Claude session budget. |
 | `LORECONVO_SUMMARIZER_DAILY_CAP` | Maximum sessions to upgrade via LLM summarization per day (optional, default: 100) -- Pro only | `--env=LORECONVO_SUMMARIZER_DAILY_CAP=50` to reduce API spend |
 | `LORECONVO_SUMMARIZER_BACKEND` | Which LLM backend all three summarization paths use (optional, default: `anthropic-haiku`). Overrides the `summarizer.backend` setting in `config.json`. See [Choosing a summarizer provider](#choosing-a-summarizer-provider) | `--env=LORECONVO_SUMMARIZER_BACKEND=ollama-local` |
 | `LORECONVO_EMBEDDING_LINKS` | Disable embedding-based session auto-links (optional) -- Pro only | Set to `0` to use keyword co-occurrence links only: `--env=LORECONVO_EMBEDDING_LINKS=0` |
@@ -531,7 +531,7 @@ claude mcp add --scope user \
 
 - **Pro license required.** The worker checks your Pro license before making API calls.
 - **No `anthropic` package needed.** Summarization uses LoreConvo's built-in HTTP client.
-- **API key required.** Set `LORECONVO_ANTHROPIC_API_KEY` in your environment. The generic `ANTHROPIC_API_KEY` is not used. Post-turn capture follows the summarizer backend selected below; with the default backend it calls Anthropic. The worker waits up to 5 s for Anthropic and up to the backend's `timeout_s` (600 s for `ollama-local`) otherwise; it runs detached, one inference at a time, so a slow local model never blocks your turn.
+- **API key required.** Set `LORECONVO_ANTHROPIC_API_KEY` in your environment. The generic `ANTHROPIC_API_KEY` is not used. Post-turn capture follows the summarizer backend selected below; it calls the provider you chose. The worker waits up to 5 s for Anthropic and up to the backend's `timeout_s` (600 s for `ollama-local`) otherwise; it runs detached, one inference at a time, so a slow local model never blocks your turn.
 
 **Queue cleanup:** Queue entries older than 7 days are discarded automatically. If the daily cap is reached, remaining queue entries are held until the next day.
 
@@ -540,7 +540,60 @@ claude mcp add --scope user \
 ## Choosing a summarizer provider
 
 Available from LoreConvo 0.13.0. Older builds ignore these settings and keep
-using Anthropic whenever `LORECONVO_ANTHROPIC_API_KEY` is set.
+using Anthropic whenever `LORECONVO_ANTHROPIC_API_KEY` is set (after a downgrade, a setup that
+uses only the new variables below is unconfigured: nothing is sent).
+
+**Nothing is sent until you choose a provider and a model.** Summaries send a redacted excerpt of your
+sessions to an LLM provider, so LoreConvo has no default provider and no default model.
+
+### Simple config (recommended)
+
+| Environment variable | `config.json` key (`summarizer`) | Meaning |
+|----------------------|----------------------------------|---------|
+| `LORECONVO_SUMMARIZER_API_TYPE` | `api_type` | `anthropic`, `openai`, `openrouter`, `ollama` or `openai-compatible` (required) |
+| `LORECONVO_SUMMARIZER_MODEL` | `model` | model id at that provider (required, no default) |
+| `LORECONVO_SUMMARIZER_BASE_URL` | `base_url` | `openai-compatible` only (required there, rejected for the others) |
+| `LORECONVO_SUMMARIZER_API_KEY` | (never stored) | the one key variable; not needed for `ollama` |
+
+The environment wins over `config.json`. The key is read from the environment only. Setting any of these
+without both `api_type` and `model`, or together with `LORECONVO_SUMMARIZER_BACKEND` / `summarizer.backend`,
+is an error and nothing is sent. Check your setup (no request is made, no key is printed):
+
+```
+python -m loreconvo.core.summarizer_backends --check
+```
+
+The output includes `source: simple-config`.
+
+**Deprecation notice:** setting only `LORECONVO_ANTHROPIC_API_KEY` still summarizes with `anthropic` /
+`claude-haiku-4-5-20251001` for now, but that implicit default is deprecated. Every summarizer run logs
+a `DEPRECATED` line to `summarizer.log`, and `--check` prints it (`source: legacy-implicit-default`).
+The default ends no earlier than 90 days after this release (the date is in the CHANGELOG); after that,
+`LORECONVO_ANTHROPIC_API_KEY` alone sends nothing. To keep Anthropic summaries, set
+`LORECONVO_SUMMARIZER_API_TYPE=anthropic`, `LORECONVO_SUMMARIZER_MODEL=<model>` and
+`LORECONVO_SUMMARIZER_API_KEY=<key>`.
+
+**Setup prompt** -- paste this into your own Claude Code, Codex or similar:
+
+```
+I use LoreConvo and want to turn on optional AI session summaries. Summaries send a redacted excerpt of my
+sessions to an LLM provider, so I must choose the provider and model myself. Please help me set it up:
+
+1. Ask me which provider I want: anthropic, openai, openrouter, ollama (local, nothing leaves my machine),
+   or openai-compatible (I will give you the base URL). Do not suggest or pick one for me.
+2. Ask me which model id to use with that provider. Do not pick a default model.
+3. Tell me where the API key goes: the environment variable LORECONVO_SUMMARIZER_API_KEY. Do not ask me to paste
+   the key into this chat or into any file in a repository. Help me set it in my shell profile or secret store myself.
+   (ollama needs no key.)
+4. Write the non-secret settings: set LORECONVO_SUMMARIZER_API_TYPE and LORECONVO_SUMMARIZER_MODEL in my environment
+   (and LORECONVO_SUMMARIZER_BASE_URL for openai-compatible), or write summarizer.api_type / summarizer.model
+   (and base_url) under "summarizer" in ~/.loreconvo/config.json, keeping every other setting in that file.
+5. Run: python -m loreconvo.core.summarizer_backends --check   -- it makes no request and never prints a key.
+   Show me the output and confirm that "source" says simple-config and the provider and model are the ones I chose.
+6. Tell me what will be sent: a redacted excerpt of my sessions goes to the provider I chose, under my key.
+```
+
+### Advanced: backend ids and overlays
 
 All three summarization paths use the selected backend: the background summarizer (Pro,
 upgrades auto-saved sessions to LLM-quality summaries), post-turn capture (Pro), and
@@ -548,13 +601,13 @@ upgrades auto-saved sessions to LLM-quality summaries), post-turn capture (Pro),
 
 | Backend id | What it is | Key it reads |
 |------------|-----------|--------------|
-| `anthropic-haiku` (default) | Anthropic Messages API, `claude-haiku-4-5-20251001` | `LORECONVO_ANTHROPIC_API_KEY` |
+| `anthropic-haiku` | Anthropic Messages API, `claude-haiku-4-5-20251001` | `LORECONVO_ANTHROPIC_API_KEY` |
 | `ollama-local` | A local [Ollama](https://ollama.com) server at `http://127.0.0.1:11434/v1` (OpenAI-compatible Chat Completions), model `llama3.1` | none required |
 | your own id | Any endpoint that accepts the OpenAI Chat Completions request shape (`POST {base_url}/chat/completions`, `Authorization: Bearer`) | `LORECONVO_<ID>_API_KEY`, derived from the id (hyphens become underscores) |
 
 **Select a backend** with `LORECONVO_SUMMARIZER_BACKEND=<id>` or with `summarizer.backend` in
-`~/.loreconvo/config.json`. The environment variable wins. Nothing set means `anthropic-haiku`,
-and the request LoreConvo sends is exactly what earlier versions sent.
+`~/.loreconvo/config.json`. The environment variable wins. Naming an id is an explicit choice. With nothing chosen, see the simple
+config and the deprecation notice above.
 
 **Define your own backend** in `config.json` (other settings in the file are untouched):
 
@@ -841,15 +894,14 @@ to any cloud service. You own your data.
 
 By default, LoreConvo stores session data locally with no external network calls.
 If you pass `summarize=True` to `save_session`, LoreConvo sends the session summary
-to the active summarizer backend (by default the Anthropic API, using your `LORECONVO_ANTHROPIC_API_KEY`)
+to the summarizer provider and model you chose (see "Choosing a summarizer provider")
 to produce a compressed version before saving locally. This is opt-in and disabled by default.
 
 When `summarize=True`:
-- Your redacted session summary is transmitted to the backend you selected. With the default
-  backend that is Anthropic, subject to Anthropic's
-  [Privacy Policy](https://www.anthropic.com/legal/privacy); with `ollama-local` it goes only to
+- Your redacted session summary is transmitted to the provider you chose (for example Anthropic, subject to
+  Anthropic's [Privacy Policy](https://www.anthropic.com/legal/privacy)); with `ollama` it goes only to
   your local Ollama service.
-- If `LORECONVO_ANTHROPIC_API_KEY` is not set, or the API call fails for any reason, LoreConvo
+- If no provider and model are chosen, the key is not set, or the API call fails for any reason, LoreConvo
   falls back to saving the raw summary. Session saves never fail due to this feature.
 - The call waits at most 30 seconds, then the raw summary is saved.
 - This path follows the summarizer provider selection (see "Choosing a summarizer provider").

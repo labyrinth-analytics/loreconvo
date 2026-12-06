@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Changed
+
+- SH-108210: summarizer provider and model are now an explicit user choice.
+  New settings `LORECONVO_SUMMARIZER_API_TYPE` (`anthropic`, `openai`,
+  `openrouter`, `ollama`, `openai-compatible`), `LORECONVO_SUMMARIZER_MODEL`,
+  `LORECONVO_SUMMARIZER_API_KEY` and (openai-compatible only)
+  `LORECONVO_SUMMARIZER_BASE_URL`, mirrored in `config.json`
+  `summarizer.{api_type,model,base_url}` (never the key). Both type and model
+  are required; a partial or conflicting setting fails closed and sends
+  nothing. `python -m loreconvo.core.summarizer_backends --check` prints
+  `source:`. DEPRECATION: setting only `LORECONVO_ANTHROPIC_API_KEY` still
+  summarizes with the implicit default `anthropic` / `claude-haiku-4-5-20251001`,
+  now with a `DEPRECATED` line in `summarizer.log` on every run and in
+  `--check`. That default ends in a later release, no earlier than 90 days
+  after this one (date to be written here when this release date is fixed).
+  `summarizer` is now a reserved backend id.
+
 ### Added
 
 - SH-108123: startup update check. `src/update_check.py` makes one GET to the

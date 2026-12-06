@@ -383,10 +383,12 @@ def summarize_session(session_id: str, transcript_path: str = None) -> bool:
     # Resolve the configured backend (SH-107043). Invalid or unknown config
     # fails closed: nothing is sent anywhere and no retry unit is consumed.
     try:
-        backend = _backends.get_active_backend()
+        backend, source = _backends.resolve_active_backend()
     except _backends.BackendConfigError as exc:
         log.warning("backend config invalid: %s -- skipping async summarization", exc)
         return False
+    if source == _backends.SOURCE_LEGACY:
+        log.warning(_backends.LEGACY_NOTICE)  # SH-108210: every run, never silent
 
     # Check API key (never log its value).
     api_key = _get_api_key()

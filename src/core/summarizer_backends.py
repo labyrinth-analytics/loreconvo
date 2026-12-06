@@ -51,6 +51,38 @@ DEFAULT_BACKEND_ID = "anthropic-haiku"
 BACKEND_ENV = "LORECONVO_SUMMARIZER_BACKEND"
 CONFIG_KEY = "summarizer"
 
+# SH-108210: explicit provider + model choice ("simple config").
+SIMPLE_BACKEND_ID = "summarizer"  # reserved: overlays may not define it
+SIMPLE_ENV_API_TYPE = "LORECONVO_SUMMARIZER_API_TYPE"
+SIMPLE_ENV_MODEL = "LORECONVO_SUMMARIZER_MODEL"
+SIMPLE_ENV_BASE_URL = "LORECONVO_SUMMARIZER_BASE_URL"
+SIMPLE_ENV_API_KEY = "LORECONVO_SUMMARIZER_API_KEY"
+LEGACY_KEY_ENV = SUMMARIZER_API_KEY_ENV  # LORECONVO_ANTHROPIC_API_KEY
+SOURCE_SIMPLE = "simple-config"
+SOURCE_BACKEND_ID = "backend-id"
+SOURCE_LEGACY = "legacy-implicit-default"
+SOURCE_UNCONFIGURED = "unconfigured"
+# Phase 2 flag: True deletes the implicit Anthropic default. Must stay False
+# while LEGACY_NOTICE is shipped (a test pins that they never coexist).
+LEGACY_IMPLICIT_DEFAULT_REMOVED = False
+LEGACY_NOTICE = (
+    "DEPRECATED: summarizing with the implicit default anthropic / "
+    "claude-haiku-4-5-20251001 because LORECONVO_ANTHROPIC_API_KEY is set; set "
+    "LORECONVO_SUMMARIZER_API_TYPE and LORECONVO_SUMMARIZER_MODEL (see INSTALL.md). "
+    "This default ends no earlier than 90 days after this release (see CHANGELOG)."
+)
+# api_type -> validate_backend overlay fields (one derivation per fact).
+_SIMPLE_PRESETS = {
+    "anthropic": {"protocol": PROTOCOL_ANTHROPIC,
+                  "base_url": "https://api.anthropic.com/v1/messages"},
+    "openai": {"protocol": PROTOCOL_OPENAI, "base_url": "https://api.openai.com/v1",
+               "max_tokens_field": "max_completion_tokens"},
+    "openrouter": {"protocol": PROTOCOL_OPENAI, "base_url": "https://openrouter.ai/api/v1"},
+    "ollama": {"protocol": PROTOCOL_OPENAI, "base_url": "http://127.0.0.1:11434/v1",
+               "key_optional": True},
+    "openai-compatible": {"protocol": PROTOCOL_OPENAI},
+}
+
 # The only request-body knobs an overlay may add. A provider needing another
 # one is a reviewed one-line change here, not an open channel. model,
 # messages, system, stream, tools and the token-limit fields are never allowed.
@@ -229,7 +261,7 @@ def _validate_extra_body(raw):
     return out
 
 
-def validate_backend(backend_id, raw):
+def validate_backend(backend_id, raw, *, _allow_reserved=False):
     """Build a validated, frozen SummarizerBackend from one overlay entry.
 
     Raises BackendConfigError on any problem. Only the SELECTED entry is ever
@@ -239,6 +271,8 @@ def validate_backend(backend_id, raw):
         raise BackendConfigError("backend id must match ^[a-z][a-z0-9-]{0,31}$")
     if backend_id in BUILTIN_BACKENDS:
         raise BackendConfigError("config overlay may not redefine a built-in backend")
+    if backend_id == SIMPLE_BACKEND_ID and not _allow_reserved:
+        raise BackendConfigError("backend id 'summarizer' is reserved for the simple config")
     key_env = derive_key_env(backend_id)
     if key_env in _BUILTIN_KEY_ENVS:
         raise BackendConfigError("backend id derives a reserved key env")
@@ -339,12 +373,70 @@ def resolve_backend_id(section):
     return configured
 
 
-def get_active_backend(config_path=None):
-    """Return the validated active backend. Raises BackendConfigError when the
-    selection is unknown or its configuration is invalid (fail closed)."""
+def _simple_value(section, env_name, key):
+    """env wins over config.json; '' when absent. A present non-string config
+    value is an error, never 'missing' (fail closed)."""
+    env_value = os.environ.get(env_name, "").strip()
+    if env_value:
+        return env_value
+    if key not in section:
+        return ""
+    value = section[key]
+    if not isinstance(value, str):
+        raise BackendConfigError(f"summarizer.{key} must be a string")
+    return value.strip()
+
+
+def _simple_backend(section):
+    """Build the backend for the explicit provider+model choice, or None when
+    no simple-config setting is present. Fail closed on anything partial."""
+    api_type = _simple_value(section, SIMPLE_ENV_API_TYPE, "api_type")
+    model = _simple_value(section, SIMPLE_ENV_MODEL, "model")
+    base_url = _simple_value(section, SIMPLE_ENV_BASE_URL, "base_url")
+    has_key = bool(os.environ.get(SIMPLE_ENV_API_KEY, "").strip())
+    if not (api_type or model or base_url or has_key):
+        return None
+    backend_set = (os.environ.get(BACKEND_ENV, "").strip()
+                   or section.get("backend") is not None)
+    if backend_set:
+        raise BackendConfigError("conflicting summarizer settings")
+    if not api_type:
+        raise BackendConfigError("summarizer api_type not chosen (set "
+                                 f"{SIMPLE_ENV_API_TYPE})")
+    if not model:
+        raise BackendConfigError(f"summarizer model not chosen (set {SIMPLE_ENV_MODEL})")
+    preset = _SIMPLE_PRESETS.get(api_type)
+    if preset is None:
+        raise BackendConfigError("api_type must be one of: "
+                                 + ", ".join(sorted(_SIMPLE_PRESETS)))
+    raw = dict(preset, model=model)
+    if api_type == "openai-compatible":
+        if not base_url:
+            raise BackendConfigError("base_url is required for api_type openai-compatible")
+        raw["base_url"] = base_url
+    elif base_url:
+        raise BackendConfigError("base_url is only allowed for api_type openai-compatible")
+    return validate_backend(SIMPLE_BACKEND_ID, raw, _allow_reserved=True)
+
+
+def resolve_active_backend(config_path=None):
+    """Return (backend, source). Precedence, first match wins:
+    simple config > backend id (builtin/overlay) > deprecated implicit
+    Anthropic default (LORECONVO_ANTHROPIC_API_KEY alone) > unconfigured.
+    Raises BackendConfigError when the selection is invalid (fail closed)."""
     if config_path is None:
         config_path = _config_path()
     section = _load_summarizer_section(config_path)
+    simple = _simple_backend(section)
+    if simple is not None:
+        return simple, SOURCE_SIMPLE
+    explicit = bool(os.environ.get(BACKEND_ENV, "").strip()) or section.get("backend") is not None
+    if not explicit:
+        if not os.environ.get(LEGACY_KEY_ENV, ""):
+            return BUILTIN_BACKENDS[DEFAULT_BACKEND_ID], SOURCE_UNCONFIGURED
+        if LEGACY_IMPLICIT_DEFAULT_REMOVED:
+            raise BackendConfigError("summarizer provider and model not chosen")
+        return BUILTIN_BACKENDS[DEFAULT_BACKEND_ID], SOURCE_LEGACY
     backend_id = resolve_backend_id(section)
     if not _ID_RE.match(backend_id):
         raise BackendConfigError("backend id must match ^[a-z][a-z0-9-]{0,31}$")
@@ -356,10 +448,16 @@ def get_active_backend(config_path=None):
     if backend_id in BUILTIN_BACKENDS:
         if backend_id in overlay:
             raise BackendConfigError("config overlay may not redefine a built-in backend")
-        return BUILTIN_BACKENDS[backend_id]
+        return BUILTIN_BACKENDS[backend_id], SOURCE_BACKEND_ID
     if backend_id not in overlay:
         raise BackendConfigError("unknown backend id")
-    return validate_backend(backend_id, overlay[backend_id])
+    return validate_backend(backend_id, overlay[backend_id]), SOURCE_BACKEND_ID
+
+
+def get_active_backend(config_path=None):
+    """Return the validated active backend. Raises BackendConfigError when the
+    selection is unknown or its configuration is invalid (fail closed)."""
+    return resolve_active_backend(config_path)[0]
 
 
 def get_api_key(backend):
@@ -632,11 +730,14 @@ def main(argv=None):
     print(f"loreconvo version: {_installed_version()}")
     print(f"{BACKEND_ENV}: {'SET' if os.environ.get(BACKEND_ENV, '').strip() else 'unset'}")
     try:
-        backend = get_active_backend(args.config)
+        backend, source = resolve_active_backend(args.config)
     except BackendConfigError as exc:
         print(f"backend: INVALID -- {exc}")
         print("summarization will be skipped (fail closed); no request was made")
         return 1
+    print(f"source: {source}")
+    if source == SOURCE_LEGACY:
+        print(LEGACY_NOTICE)
     print(f"backend: {backend.id}")
     print(f"protocol: {backend.protocol}")
     print(f"host: {backend.host}")
