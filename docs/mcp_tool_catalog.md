@@ -1,6 +1,6 @@
 # LoreConvo MCP Tool Catalog
 
-LoreConvo provides <!-- mcp-tool-count:user_facing -->43<!-- /mcp-tool-count --> MCP tools that Claude calls during your sessions. You do not need to call these directly -- Claude uses them automatically when you ask it to save, search, or recall session context. Detailed entries below cover the core tools; the Quick Reference table at the bottom lists all <!-- mcp-tool-count:user_facing -->43<!-- /mcp-tool-count -->.
+LoreConvo provides <!-- mcp-tool-count:user_facing -->46<!-- /mcp-tool-count --> MCP tools that Claude calls during your sessions. You do not need to call these directly -- Claude uses them automatically when you ask it to save, search, or recall session context. Detailed entries below cover the core tools; the Quick Reference table at the bottom lists all <!-- mcp-tool-count:user_facing -->46<!-- /mcp-tool-count -->.
 
 This catalog explains what each tool does, when Claude uses it, and what parameters it accepts.
 
@@ -672,9 +672,64 @@ LoreConvo and LoreDocs from separate marketplace installs is sufficient.
 
 ---
 
+## Correcting-Dream Proposals (Pro)
+
+Checks whether open decisions and open questions were overtaken by later sessions. It only records proposals; nothing changes until you apply one. It uses the summarizer backend and key you configured; with no backend and key, no request is ever made.
+
+### `run_correcting_dream`
+
+Pro. Asks your configured backend, one request per item, whether a later stored session contradicts, answers or duplicates an open item. Each proposal must carry a verbatim quote from the cited session, or it is discarded. The default is a dry run that makes no request and reports the backend host and the number of requests a real run would make. A real run sends session excerpts to that backend with your key, makes at most 10 requests and stops after 120 seconds. Billing is by tokens at your provider's rates; the tool does not cap spend across runs.
+
+**When Claude uses it:** When you ask it to check whether old decisions or open questions are still current.
+
+**Parameters:**
+
+| Name | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| `project` | text | yes | none | Project whose open items are reviewed |
+| `max_items` | integer | no | 5 | Items to review, 1 to 10 |
+| `dry_run` | boolean | no | true | When true, no request is made |
+
+**Example conversation:**
+> You: "Which of my open decisions in side_hustle have been overtaken?"
+> Claude: *calls run_correcting_dream with project="side_hustle", then dry_run=false after you agree*
+
+---
+
+### `list_dream_proposals`
+
+Lists pending proposals with the item, the proposed action, the verbatim evidence quote, the evidence session and the reason. Available on every tier.
+
+**When Claude uses it:** After a run, or when you ask what corrections are waiting.
+
+**Parameters:**
+
+| Name | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| `project` | text | yes | none | Project to list |
+| `include_stale` | boolean | no | false | Also show pending proposals whose item is closed or whose evidence session was deleted |
+
+---
+
+### `resolve_dream_proposal`
+
+Applies or dismisses one pending proposal. Apply re-checks the quote against the stored session, then retires the decision or answers or drops the question. Available on every tier, so a lapsed Pro user can still clear the queue.
+
+**When Claude uses it:** When you tell it to accept or reject a listed proposal.
+
+**Parameters:**
+
+| Name | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| `project` | text | yes | none | Project the proposal belongs to |
+| `proposal_id` | text | yes | none | Id from `list_dream_proposals` |
+| `decision` | text | yes | none | `apply` or `dismiss` |
+
+---
+
 ## Tool Groups (v0.10.20+)
 
-You can choose which of the <!-- mcp-tool-count:user_facing -->43<!-- /mcp-tool-count --> tools your AI assistant sees. Fewer tools means
+You can choose which of the <!-- mcp-tool-count:user_facing -->46<!-- /mcp-tool-count --> tools your AI assistant sees. Fewer tools means
 a shorter tool list for the assistant to read and less context used. Available
 on all tiers. By default every group is on, so nothing changes unless you opt in.
 
@@ -707,7 +762,7 @@ below) rather than guessing.
 ### `configure_tools`
 
 Lists or sets the enabled tool groups. Always available, whatever groups are
-selected, and not counted in the <!-- mcp-tool-count:user_facing -->43<!-- /mcp-tool-count --> tools (like the `get_server_info`
+selected, and not counted in the <!-- mcp-tool-count:user_facing -->46<!-- /mcp-tool-count --> tools (like the `get_server_info`
 diagnostic).
 
 **Parameters:**

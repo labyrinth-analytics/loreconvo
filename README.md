@@ -109,7 +109,7 @@ Replace `/path/to/loreconvo` with wherever you saved the source folder.
 
 After making code changes, use `/reload-plugins` to refresh without restarting.
 
-Once loaded, Claude has access to all <!-- mcp-tool-count:user_facing -->43<!-- /mcp-tool-count --> LoreConvo MCP tools automatically. Ask Claude to "save this session" or "recall what we discussed about X" and it will use the tools on its own.
+Once loaded, Claude has access to all <!-- mcp-tool-count:user_facing -->46<!-- /mcp-tool-count --> LoreConvo MCP tools automatically. Ask Claude to "save this session" or "recall what we discussed about X" and it will use the tools on its own.
 
 ### Cowork (Desktop App)
 
@@ -335,7 +335,7 @@ After checkout, your license key is emailed automatically to the address you use
 
 ## MCP Tools
 
-LoreConvo provides <!-- mcp-tool-count:user_facing -->43<!-- /mcp-tool-count --> MCP tools that Claude calls automatically during sessions.
+LoreConvo provides <!-- mcp-tool-count:user_facing -->46<!-- /mcp-tool-count --> MCP tools that Claude calls automatically during sessions.
 The table below shows the most commonly used ones -- see [MCP Tool Catalog](docs/mcp_tool_catalog.md) for the complete reference.
 
 | Tool | What it does |
@@ -383,6 +383,18 @@ The table below shows the most commonly used ones -- see [MCP Tool Catalog](docs
 | `configure_agent_context` | Store or update a named topic config so an agent auto-loads targeted context at session start |
 | `inject_agent_context` | Return targeted session context for an agent, using stored or call-time topics |
 | `graph_session_map` | Export a Mermaid knowledge graph of sessions and their links |
+| `run_correcting_dream` | Propose corrections for open decisions and questions that later sessions overtook (Pro; dry run by default; needs your own summarizer backend and key) |
+| `list_dream_proposals` | List pending correcting-dream proposals with their verbatim evidence quote |
+| `resolve_dream_proposal` | Apply or dismiss one proposal; nothing changes until you apply |
+
+## Correcting-dream pass (Pro, optional, proposal-only)
+
+`run_correcting_dream` asks the summarizer backend YOU configured whether an open decision or open question was contradicted, answered or duplicated by a later stored session. It records proposals only; no memory item changes until you call `resolve_dream_proposal` with `apply`. Each proposal carries a verbatim quote that is checked against the stored session text, and `apply` re-checks it.
+
+- **Nothing calls an LLM without a backend and key you configured.** The default is a dry run that makes no request and names the backend host.
+- **A real run (`dry_run=false`) sends session excerpts to that backend**, one request per item (at most 10 per run), with your key. Secret redaction is best-effort, not a guarantee.
+- **Cost is not capped.** Billing is by tokens at your provider's rates. A run is bounded to 120 seconds and 10 requests; repeated runs are not limited. A server that trickles bytes can hold one request past the deadline.
+- CLI: `python -m loreconvo.cli run-correcting-dream`, `list-dream-proposals`, `resolve-dream-proposal`.
 
 ## Requirements
 

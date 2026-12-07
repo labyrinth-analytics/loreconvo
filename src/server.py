@@ -59,6 +59,7 @@ from core.tool_groups import (
     resolve_enabled_groups as _resolve_enabled_groups,
 )
 from core.summarizer_backends import BackendResponseError
+from core import correcting_dream
 from core.license import get_license_status, LORECONVO_UPGRADE_URL
 from core.onboard_tool import run_onboard as _run_onboard, _config_path as _onboard_config_path
 from core.timeutil import parse_iso_utc
@@ -2370,6 +2371,62 @@ def transition_memory_item(
         item_id=item_id, transition=transition, reason=reason,
         closing_session_id=closing_session_id,
     )
+
+
+@mcp.tool(title="Run Correcting Dream")
+def run_correcting_dream(
+    project: str,
+    max_items: int = 5,
+    dry_run: bool = True,
+) -> dict:
+    """Review open decisions and questions against LATER sessions (Pro).
+
+    Asks YOUR configured summarizer backend whether an open item was overtaken,
+    and records PROPOSALS only; nothing changes until resolve_dream_proposal.
+    With dry_run=True (default) no request is made and the result names the
+    backend host and the number of calls a real run would make. With
+    dry_run=False, session excerpts are sent to that backend with your key,
+    one call per item (max 10), within a 120 s run budget. Billing is by
+    tokens at your provider's rates; this tool does not cap spend over time.
+
+    Args:
+        project: Project whose open items are reviewed.
+        max_items: Items to review, 1 to 10 (default 5).
+        dry_run: True (default) reports the plan without any request.
+    """
+    return correcting_dream.run(_get_db(), project, max_items, dry_run)
+
+
+@mcp.tool(title="List Dream Proposals")
+def list_dream_proposals(project: str, include_stale: bool = False) -> dict:
+    """List pending correcting-dream proposals for a project (all tiers).
+
+    Each proposal shows the item, action, verbatim evidence quote, evidence
+    session and reason. Stale proposals (item closed or evidence session
+    deleted) are hidden unless include_stale=True. Dismissed and applied
+    proposals are never listed.
+
+    Args:
+        project: Project to list.
+        include_stale: Also return pending proposals whose item or evidence is gone.
+    """
+    return correcting_dream.list_proposals(_get_db(), project, include_stale)
+
+
+@mcp.tool(title="Resolve Dream Proposal")
+def resolve_dream_proposal(project: str, proposal_id: str, decision: str) -> dict:
+    """Apply or dismiss one pending correcting-dream proposal (all tiers).
+
+    'apply' re-verifies the evidence quote against the stored session, then
+    closes the item through the normal lifecycle (retire / answer /
+    wont-answer). 'dismiss' only marks the proposal dismissed.
+
+    Args:
+        project: Project the proposal belongs to.
+        proposal_id: Id from list_dream_proposals.
+        decision: 'apply' or 'dismiss'.
+    """
+    return correcting_dream.resolve(_get_db(), project, proposal_id, decision)
 
 
 @mcp.tool(title="Update Memory Item")

@@ -2219,6 +2219,82 @@
       }
     },
     {
+      "name": "run_correcting_dream",
+      "description": "Review open decisions and questions against LATER sessions (Pro).\n\nAsks YOUR configured summarizer backend whether an open item was overtaken,\nand records PROPOSALS only; nothing changes until resolve_dream_proposal.\nWith dry_run=True (default) no request is made and the result names the\nbackend host and the number of calls a real run would make. With\ndry_run=False, session excerpts are sent to that backend with your key,\none call per item (max 10), within a 120 s run budget. Billing is by\ntokens at your provider's rates; this tool does not cap spend over time.\n\nArgs:\n    project: Project whose open items are reviewed.\n    max_items: Items to review, 1 to 10 (default 5).\n    dry_run: True (default) reports the plan without any request.\n",
+      "parameters": {
+        "properties": {
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "max_items": {
+            "default": 5,
+            "title": "Max Items",
+            "type": "integer"
+          },
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "run_correcting_dreamArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "list_dream_proposals",
+      "description": "List pending correcting-dream proposals for a project (all tiers).\n\nEach proposal shows the item, action, verbatim evidence quote, evidence\nsession and reason. Stale proposals (item closed or evidence session\ndeleted) are hidden unless include_stale=True. Dismissed and applied\nproposals are never listed.\n\nArgs:\n    project: Project to list.\n    include_stale: Also return pending proposals whose item or evidence is gone.\n",
+      "parameters": {
+        "properties": {
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "include_stale": {
+            "default": false,
+            "title": "Include Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "list_dream_proposalsArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "resolve_dream_proposal",
+      "description": "Apply or dismiss one pending correcting-dream proposal (all tiers).\n\n'apply' re-verifies the evidence quote against the stored session, then\ncloses the item through the normal lifecycle (retire / answer /\nwont-answer). 'dismiss' only marks the proposal dismissed.\n\nArgs:\n    project: Project the proposal belongs to.\n    proposal_id: Id from list_dream_proposals.\n    decision: 'apply' or 'dismiss'.\n",
+      "parameters": {
+        "properties": {
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "proposal_id",
+          "decision"
+        ],
+        "title": "resolve_dream_proposalArguments",
+        "type": "object"
+      }
+    },
+    {
       "name": "update_memory_item",
       "description": "Correct a memory item's title, body, tags, or metadata, or move it between projects.\n\nMoving projects requires allow_project_change=True as an explicit guard\nagainst accidental cross-project moves. If the item has an external_id,\nthe move is rejected with code='external_id_conflict' when the\ndestination project already has an item with that external_id.\n\nArgs:\n    item_id: The memory item's id.\n    title: New title, if changing.\n    body: New body, if changing. Capped at 4096 chars.\n    tags: New tag list, if changing (replaces, not merges).\n    metadata: New metadata dict, if changing (replaces, not merges).\n    new_project: Destination project, if moving.\n    allow_project_change: Must be True to actually move projects.\n",
       "parameters": {

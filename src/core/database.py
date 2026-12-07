@@ -28,6 +28,7 @@ from .models import (
 )
 from . import trust_framing
 from . import memory_validity
+from . import correcting_dream
 from . import verbatim as _verbatim
 from .storage_core import (
     SCHEMA_REVISION,
@@ -183,6 +184,17 @@ def parse_session_id(raw: str) -> tuple:
             "message": "session_id must be a valid UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).",
         }
     return raw, None
+
+
+def _close_memory_item_row(conn, item_id, new_status, now, reason, closing_session_id):
+    """The single lifecycle UPDATE for closing a memory item. Shared by
+    transition_memory_item and apply_dream_proposal (SH-108295). The caller owns
+    the transaction and has already validated the transition and redacted reason."""
+    conn.execute(
+        """UPDATE memory_items SET status=?, closed_at=?, closed_reason=?,
+           closed_by_session_id=?, updated_at=? WHERE id=?""",
+        (new_status, now, reason, closing_session_id, now, item_id)
+    )
 
 
 def _validate_memory_session_id(conn: sqlite3.Connection, session_id: Optional[str]) -> Optional[dict]:
@@ -1002,6 +1014,42 @@ class SessionDatabase:
                 WHERE external_id IS NOT NULL;
         """)
         self._memory_items_available = True
+
+        # SH-108295: correcting-dream proposals. Additive; no FKs by design (a
+        # proposal outlives a deleted item/session as an audit row, read as stale).
+        self.conn.executescript("""
+            CREATE TABLE IF NOT EXISTS dream_proposals (
+                id                  TEXT PRIMARY KEY NOT NULL
+                                    CHECK(
+                                      length(id) = 36
+                                      AND substr(id, 9, 1) = '-'
+                                      AND substr(id, 14, 1) = '-'
+                                      AND substr(id, 19, 1) = '-'
+                                      AND substr(id, 24, 1) = '-'
+                                      AND id = lower(id)
+                                    ),
+                item_id             TEXT NOT NULL,
+                project             TEXT NOT NULL,
+                action              TEXT NOT NULL
+                                    CHECK(action IN ('retire','answer','wont-answer')),
+                evidence_session_id TEXT NOT NULL,
+                evidence_field      TEXT NOT NULL
+                                    CHECK(evidence_field IN ('summary','decisions','open_questions')),
+                evidence_quote      TEXT NOT NULL
+                                    CHECK(length(evidence_quote) BETWEEN 20 AND 400),
+                reason              TEXT NOT NULL CHECK(length(reason) <= 500),
+                status              TEXT NOT NULL DEFAULT 'pending'
+                                    CHECK(status IN ('pending','dismissed','applied')),
+                run_id              TEXT NOT NULL,
+                created_at          TEXT NOT NULL,
+                resolved_at         TEXT,
+                CHECK((status = 'pending') = (resolved_at IS NULL))
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_dream_proposals_pending_item
+                ON dream_proposals(item_id) WHERE status = 'pending';
+            CREATE INDEX IF NOT EXISTS idx_dream_proposals_project_status
+                ON dream_proposals(project, status);
+        """)
 
         try:
             self.conn.executescript("""
@@ -6516,11 +6564,8 @@ class SessionDatabase:
                     redacted_reason, _ = redact_secrets(reason)
 
                 now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                conn.execute(
-                    """UPDATE memory_items SET status=?, closed_at=?, closed_reason=?,
-                       closed_by_session_id=?, updated_at=? WHERE id=?""",
-                    (new_status, now, redacted_reason, closing_session_id, now, item_id)
-                )
+                _close_memory_item_row(
+                    conn, item_id, new_status, now, redacted_reason, closing_session_id)
                 if superseded_by is not None:
                     conn.execute("UPDATE memory_items SET superseded_by=? WHERE id=?",
                                  (superseded_by, item_id))
@@ -6530,6 +6575,187 @@ class SessionDatabase:
                 raise
 
         return {"ok": True, "id": item_id, "status": new_status}
+
+    # -- Correcting-dream proposals (SH-108295) ---------------------------------
+
+    def dream_candidates(self, project: str, limit: int):
+        """(rows, skipped_no_session): open decision/open_question items with an
+        origin session and no pending proposal, oldest first."""
+        rows = self.conn.execute(
+            """SELECT id, item_type, session_id, project, title, body, created_at
+               FROM memory_items
+               WHERE project=? AND item_type IN ('decision','open_question')
+                 AND status IN ('active','open') AND session_id IS NOT NULL
+                 AND id NOT IN (SELECT item_id FROM dream_proposals WHERE status='pending')
+               ORDER BY created_at ASC, id ASC LIMIT ?""", (project, limit)).fetchall()
+        skipped = self.conn.execute(
+            """SELECT COUNT(*) FROM memory_items
+               WHERE project=? AND item_type IN ('decision','open_question')
+                 AND status IN ('active','open') AND session_id IS NULL""",
+            (project,)).fetchone()[0]
+        return [dict(r) for r in rows], skipped
+
+    def dream_evidence_sessions(self, project: str, after: str,
+                                exclude_session_id: Optional[str], limit: int):
+        """Newest-first sessions of the project created after `after`."""
+        return self.conn.execute(
+            """SELECT id, summary, decisions, open_questions FROM sessions
+               WHERE project=? AND created_at > ? AND id != ?
+               ORDER BY created_at DESC, id DESC LIMIT ?""",
+            (project, after, exclude_session_id or "", limit)).fetchall()
+
+    def insert_dream_proposal(self, item_id, evidence_session_id, action,
+                              evidence_field, evidence_quote, reason, run_id) -> dict:
+        """Insert one pending proposal. Codes: invalid_action, project_mismatch,
+        item_not_found, duplicate (pending row exists), error (any other
+        constraint failure -- never swallowed)."""
+        if not self._memory_items_available:
+            return {"ok": False, "code": "memory_items_unavailable"}
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write_context() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                item = conn.execute(
+                    "SELECT item_type, project FROM memory_items WHERE id=?",
+                    (item_id,)).fetchone()
+                if item is None:
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "code": "item_not_found"}
+                if (item["item_type"], action) not in _MEMORY_ITEM_TRANSITIONS:
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "code": "invalid_action"}
+                sess = conn.execute(
+                    "SELECT project FROM sessions WHERE id=?",
+                    (evidence_session_id,)).fetchone()
+                if sess is None or sess["project"] != item["project"]:
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "code": "project_mismatch"}
+                pid = str(uuid.uuid4())
+                conn.execute(
+                    """INSERT INTO dream_proposals(id, item_id, project, action,
+                       evidence_session_id, evidence_field, evidence_quote, reason,
+                       status, run_id, created_at) VALUES (?,?,?,?,?,?,?,?,'pending',?,?)""",
+                    (pid, item_id, item["project"], action, evidence_session_id,
+                     evidence_field, evidence_quote, reason, run_id, now))
+                conn.execute("COMMIT")
+            except sqlite3.IntegrityError as exc:
+                conn.execute("ROLLBACK")
+                if "dream_proposals.item_id" in str(exc):
+                    return {"ok": False, "code": "duplicate"}
+                return {"ok": False, "code": "error"}
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return {"ok": True, "id": pid}
+
+    def list_dream_proposals(self, project: str, limit: int):
+        """Pending proposals newest first, each with a derived `stale` flag."""
+        rows = self.conn.execute(
+            """SELECT p.*, m.title AS item_title,
+                 CASE WHEN m.id IS NULL OR m.status NOT IN ('active','open')
+                           OR s.id IS NULL THEN 1 ELSE 0 END AS stale
+               FROM dream_proposals p
+               LEFT JOIN memory_items m ON m.id = p.item_id AND m.project = p.project
+               LEFT JOIN sessions s ON s.id = p.evidence_session_id
+               WHERE p.project=? AND p.status='pending'
+               ORDER BY p.created_at DESC, p.id DESC LIMIT ?""",
+            (project, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def dismiss_dream_proposal(self, proposal_id: str, project: str) -> dict:
+        if not self._memory_items_available:
+            return {"ok": False, "code": "memory_items_unavailable"}
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write_context() as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                if correcting_dream.is_busy_error(exc):
+                    return {"ok": False, "code": "busy", "message": "Database busy; retry."}
+                raise
+            try:
+                row = conn.execute(
+                    "SELECT status FROM dream_proposals WHERE id=? AND project=?",
+                    (proposal_id, project)).fetchone()
+                if row is None:
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "code": "not_found", "message": "No such proposal."}
+                if row["status"] != "pending":
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "code": "already_resolved",
+                            "message": "Proposal already resolved."}
+                conn.execute(
+                    "UPDATE dream_proposals SET status='dismissed', resolved_at=? WHERE id=?",
+                    (now, proposal_id))
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return {"ok": True, "id": proposal_id, "status": "dismissed"}
+
+    def apply_dream_proposal(self, proposal_id: str, project: str) -> dict:
+        """Validate, transition the item and mark the proposal applied in ONE
+        BEGIN IMMEDIATE transaction (no check-then-act gap). Evidence is
+        re-verified against the stored session text at apply time."""
+        if not self._memory_items_available:
+            return {"ok": False, "code": "memory_items_unavailable"}
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._write_context() as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                if correcting_dream.is_busy_error(exc):
+                    return {"ok": False, "code": "busy", "message": "Database busy; retry."}
+                raise
+            try:
+                prop = conn.execute(
+                    "SELECT * FROM dream_proposals WHERE id=? AND project=?",
+                    (proposal_id, project)).fetchone()
+                if prop is None:
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "code": "not_found", "message": "No such proposal."}
+                if prop["status"] != "pending":
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "code": "already_resolved",
+                            "message": "Proposal already resolved."}
+                item = conn.execute(
+                    "SELECT item_type, status, project FROM memory_items WHERE id=?",
+                    (prop["item_id"],)).fetchone()
+                if item is None or item["project"] != project:
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "code": "not_found",
+                            "message": "The proposal's item no longer exists."}
+                if item["status"] in _MEMORY_ITEM_TERMINAL_STATUSES.get(item["item_type"], set()):
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "code": "already_closed",
+                            "message": "The item is already in a terminal state."}
+                new_status = _MEMORY_ITEM_TRANSITIONS.get((item["item_type"], prop["action"]))
+                sess = conn.execute(
+                    "SELECT id, summary, decisions, open_questions FROM sessions WHERE id=?",
+                    (prop["evidence_session_id"],)).fetchone()
+                if new_status is None or sess is None or not correcting_dream.quote_in_field(
+                        prop["evidence_quote"],
+                        correcting_dream.evidence_field_text(sess, prop["evidence_field"])):
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "code": "evidence_changed",
+                            "message": "The evidence no longer supports this proposal."}
+                redacted_reason, _ = redact_secrets(prop["reason"])
+                _close_memory_item_row(conn, prop["item_id"], new_status, now,
+                                       redacted_reason, prop["evidence_session_id"])
+                conn.execute(
+                    "UPDATE dream_proposals SET status='applied', resolved_at=? WHERE id=?",
+                    (now, proposal_id))
+                conn.execute("COMMIT")
+            except sqlite3.OperationalError as exc:
+                conn.execute("ROLLBACK")
+                if correcting_dream.is_busy_error(exc):
+                    return {"ok": False, "code": "busy", "message": "Database busy; retry."}
+                raise
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return {"ok": True, "id": proposal_id, "item_id": prop["item_id"],
+                "status": "applied", "item_status": new_status}
 
     def update_memory_item(
         self, item_id: str, title: Optional[str] = None, body: Optional[str] = None,

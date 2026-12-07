@@ -24,6 +24,7 @@ from core.database import (
 from core.config import Config
 from core.storage_core import redact_text
 from core import verbatim as _verbatim_core
+from core import correcting_dream as _dream
 
 db = SessionDatabase(Config())
 
@@ -678,6 +679,41 @@ def verbatim_backfill(apply_):
         click.echo("error: %s" % exc)
         sys.exit(1)
     click.echo("\n".join(_verbatim_core.format_backfill(r)))
+
+
+def _dream_emit(result):
+    """Print a correcting-dream result as JSON; exit 1 when it is an error."""
+    click.echo(json.dumps(result, indent=2))
+    if not result.get("ok"):
+        sys.exit(1)
+
+
+@cli.command(name="run-correcting-dream")
+@click.option("--project", "-p", required=True, help="Project to review")
+@click.option("--max-items", type=int, default=_dream.DEFAULT_MAX_ITEMS, show_default=True,
+              help="Items to review (1-10)")
+@click.option("--execute", is_flag=True,
+              help="Make the backend calls (default: dry run, no request)")
+def run_correcting_dream_cmd(project, max_items, execute):
+    """Propose corrections for open items overtaken by later sessions (Pro)."""
+    _dream_emit(_dream.run(db, project, max_items, dry_run=not execute))
+
+
+@cli.command(name="list-dream-proposals")
+@click.option("--project", "-p", required=True, help="Project to list")
+@click.option("--include-stale", is_flag=True, help="Also show stale pending proposals")
+def list_dream_proposals_cmd(project, include_stale):
+    """List pending correcting-dream proposals."""
+    _dream_emit(_dream.list_proposals(db, project, include_stale))
+
+
+@cli.command(name="resolve-dream-proposal")
+@click.option("--project", "-p", required=True, help="Project the proposal belongs to")
+@click.option("--proposal-id", required=True, help="Proposal id")
+@click.option("--decision", type=click.Choice(list(_dream.DECISIONS)), required=True)
+def resolve_dream_proposal_cmd(project, proposal_id, decision):
+    """Apply or dismiss one pending proposal."""
+    _dream_emit(_dream.resolve(db, project, proposal_id, decision))
 
 
 if __name__ == "__main__":

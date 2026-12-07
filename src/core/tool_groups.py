@@ -61,6 +61,11 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "get_related_sessions",
         "graph_session_map",
     ),
+    "dream": (
+        "run_correcting_dream",
+        "list_dream_proposals",
+        "resolve_dream_proposal",
+    ),
     "agents": (
         "configure_agent_context",
         "inject_agent_context",
