@@ -8,6 +8,17 @@ What changed in each release, written for users (not developers).
 
 ### Added
 
+- Pro: a correcting-dream pass checks your open decisions and open questions
+  against sessions saved later. It suggests which ones were reversed, answered,
+  dropped or duplicated, and quotes the session text behind each suggestion.
+  Nothing changes until you apply a suggestion. Dry run is the default and makes
+  no request. A real run sends session excerpts to the summarizer backend you
+  configured, using your key. Runs are limited to 10 requests and 120 seconds,
+  and the cost is not capped. Listing and dismissing or applying suggestions
+  work on every tier. The MCP tools are `run_correcting_dream`,
+  `list_dream_proposals` and `resolve_dream_proposal`; the CLI commands are
+  `run-correcting-dream`, `list-dream-proposals` and `resolve-dream-proposal`.
+  See the README section "Correcting-dream pass" and the CLI reference.
 - LoreConvo now checks once at startup whether a newer version has been
   released. If one has, it writes a single line to the server log that shows
   how to update your version pin. The check is a plain request to PyPI and

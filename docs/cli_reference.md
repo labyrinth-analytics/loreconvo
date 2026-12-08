@@ -27,7 +27,7 @@ package to resync it.
 
 ## Commands
 
-LoreConvo has 12 commands (10 top-level plus the `skills list` and `license clear` subcommands):
+LoreConvo has 15 commands (13 top-level plus the `skills list` and `license clear` subcommands):
 
 | Command | What it does |
 |---------|-------------|
@@ -42,6 +42,9 @@ LoreConvo has 12 commands (10 top-level plus the `skills list` and `license clea
 | `skill-history` | Show sessions that used a specific skill |
 | `skills list` | List all skills by usage count |
 | `stats` | Show memory statistics |
+| `run-correcting-dream` | Propose corrections for open decisions and questions that later sessions overtook (Pro; dry run unless `--execute`) |
+| `list-dream-proposals` | List pending correcting-dream proposals |
+| `resolve-dream-proposal` | Apply or dismiss one pending proposal |
 | `license clear` | Clear a LoreConvo Pro license |
 
 ---
@@ -469,6 +472,82 @@ Projects: 3
   labyrinth-website: 4 sessions
 Most recent: Tax pipeline debugging (2026-04-04)
 ```
+
+---
+
+## `run-correcting-dream` (Pro)
+
+Asks the summarizer backend you configured whether an open decision or open question was contradicted, answered or duplicated by a later session. It records proposals only; nothing changes until you run `resolve-dream-proposal --decision apply`.
+
+### Syntax
+
+```
+python -m loreconvo.cli run-correcting-dream --project <name> [--max-items N] [--execute]
+```
+
+### Options
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--project`, `-p` | required | Project to review |
+| `--max-items` | 5 | Items to review, 1 to 10 |
+| `--execute` | off | Make the backend calls. Without it the command is a dry run and makes no request |
+
+With `--execute`, session excerpts are sent to your configured backend with your key: one request per item, at most 10 requests and 120 seconds per run. Billing is by tokens at your provider's rates; the command does not cap spend across runs. With no backend and key configured, nothing is sent.
+
+Output is JSON. Errors exit with status 1.
+
+---
+
+## `list-dream-proposals`
+
+Lists pending proposals with the item, action, verbatim evidence quote, evidence session and reason. Free users can list and resolve proposals as well.
+
+### Syntax
+
+```
+python -m loreconvo.cli list-dream-proposals --project <name> [--include-stale]
+```
+
+### Options
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--project`, `-p` | required | Project to list |
+| `--include-stale` | off | Also show pending proposals whose item is closed or whose evidence session was deleted |
+
+### Example
+
+<!-- cli-example: loreconvo -->
+```
+$ python -m loreconvo.cli list-dream-proposals --project side_hustle
+{
+  "ok": true,
+  "project": "side_hustle",
+  "count": 0,
+  "proposals": []
+}
+```
+
+---
+
+## `resolve-dream-proposal`
+
+Applies or dismisses one pending proposal. `apply` re-checks the evidence quote against the stored session before it closes the item. `dismiss` only marks the proposal dismissed.
+
+### Syntax
+
+```
+python -m loreconvo.cli resolve-dream-proposal --project <name> --proposal-id <id> --decision apply|dismiss
+```
+
+### Options
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--project`, `-p` | required | Project the proposal belongs to |
+| `--proposal-id` | required | Proposal id from `list-dream-proposals` |
+| `--decision` | required | `apply` or `dismiss` |
 
 ---
 
