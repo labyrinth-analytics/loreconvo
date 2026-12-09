@@ -473,6 +473,12 @@ The script auto-discovers the database at `~/.loreconvo/sessions.db` (or pass `-
   OpenAI-compatible endpoint. A configuration that is wrong or incomplete
   sends nothing and never falls back to another provider. INSTALL.md,
   "Choosing a summarizer provider", explains the setup.
+  The built-in `ollama-local` backend (`LORECONVO_SUMMARIZER_BACKEND=ollama-local`)
+  uses the model `gemma4`; run `ollama pull gemma4` first. To use a different
+  local model, set `LORECONVO_SUMMARIZER_API_TYPE=ollama` and
+  `LORECONVO_SUMMARIZER_MODEL=<model>` (see INSTALL.md, "Choosing a summarizer
+  provider"). That simple-config path does not send the built-in's think-off and
+  `num_ctx` settings, so pick a non-thinking model.
 - Pro license keys can now be revoked. Every release includes the current
   revocation list, so a revoked key stops working once you install a release
   that lists it. When the server starts, LoreConvo also

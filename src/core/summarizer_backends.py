@@ -172,7 +172,7 @@ BUILTIN_BACKENDS = {
         id="ollama-local",
         protocol=PROTOCOL_OPENAI,
         base_url="http://127.0.0.1:11434/v1",
-        model="llama3.1",
+        model="gemma4",  # SH-108040: WG-34 run 5 (80 real 40k-char calls, 0 timeouts at 600 s)
         key_env=derive_key_env("ollama-local"),
         # SH-108039: built-in only (not run through _validate_extra_body).
         extra_body={"reasoning_effort": "none", "think": False,

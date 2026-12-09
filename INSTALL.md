@@ -606,8 +606,10 @@ upgrades auto-saved sessions to LLM-quality summaries), post-turn capture (Pro),
 | Backend id | What it is | Key it reads |
 |------------|-----------|--------------|
 | `anthropic-haiku` | Anthropic Messages API, `claude-haiku-4-5-20251001` | `LORECONVO_ANTHROPIC_API_KEY` |
-| `ollama-local` | A local [Ollama](https://ollama.com) server at `http://127.0.0.1:11434/v1` (OpenAI-compatible Chat Completions), model `llama3.1` | none required |
+| `ollama-local` | A local [Ollama](https://ollama.com) server at `http://127.0.0.1:11434/v1` (OpenAI-compatible Chat Completions), model `gemma4` | none required |
 | your own id | Any endpoint that accepts the OpenAI Chat Completions request shape (`POST {base_url}/chat/completions`, `Authorization: Bearer`) | `LORECONVO_<ID>_API_KEY`, derived from the id (hyphens become underscores) |
+
+The built-in `ollama-local` sends think off and `num_ctx` 32768. `gemma4` was tested at about 1-5 minutes per summary on a laptop; run `ollama pull gemma4` first.
 
 **Select a backend** with `LORECONVO_SUMMARIZER_BACKEND=<id>` or with `summarizer.backend` in
 `~/.loreconvo/config.json`. The environment variable wins. Naming an id is an explicit choice. With nothing chosen, see the simple
