@@ -11,6 +11,7 @@ ADR: docs/agent-reports/architecture/proposals/lancedb_hybrid_search_evaluation_
 Stage: 2A (LoreConvo). Stage 2B (LoreDocs) deferred until 2A ships.
 """
 import datetime
+import hashlib
 import json
 import logging
 import os
@@ -85,6 +86,16 @@ def get_shared_embedding_model(name: str = 'BAAI/bge-small-en-v1.5'):
             model = TextEmbedding(name)
             _shared_models[name] = model
         return model
+
+
+def _embed_text(title, summary) -> str:
+    """The exact text that gets embedded for a session."""
+    return f"{title} {summary or ''}"
+
+
+def _content_hash(title, summary) -> str:
+    """sha256 hex of the exact embedded text (one derivation for reuse checks)."""
+    return hashlib.sha256(_embed_text(title, summary).encode('utf-8')).hexdigest()
 
 
 def _parse_date(d: Optional[str]) -> datetime.datetime:
@@ -273,6 +284,7 @@ class LanceIndex:
             pa.field('summary', pa.string()),
             pa.field('tags', pa.string()),
             pa.field('vector', pa.list_(pa.float32(), 384)),
+            pa.field('content_hash', pa.string()),
         ])
 
     # ---- public API ----
@@ -365,7 +377,7 @@ class LanceIndex:
                 'project': project, 'surface': surface, 'start_date': start_date,
                 'tags': tags_str, 'external_tool_session': external_tool, 'source': source,
             })
-            embedding = self._embed_one(f"{title} {summary or ''}")
+            embedding = self._embed_one(_embed_text(title, summary))
 
             row = {
                 'session_id': session_id,
@@ -377,6 +389,7 @@ class LanceIndex:
                 'summary': (summary or '')[:2000],
                 'tags': tags_str,
                 'vector': embedding,
+                'content_hash': _content_hash(title, summary),
             }
 
             context = (_publication_context([session_id])
@@ -406,6 +419,9 @@ class LanceIndex:
                         _log.warning("index_session: non-UUID session_id rejected: %.64s", session_id)
                         return True
                     self._delete_session_rows(table, [session_id])
+                    if 'content_hash' not in table.schema.names:
+                        # Table predates the content_hash column.
+                        row.pop('content_hash', None)
                     table.add([row])
                     self._write_count += 1
                     self.compact_if_needed()
@@ -604,19 +620,56 @@ class LanceIndex:
 
         snapshots = {s['id']: _index_source_snapshot(s) for s in valid}
 
-        texts = [f"{s['title']} {s.get('summary', '')}" for s in valid]
+        hashes = [_content_hash(s['title'], s.get('summary')) for s in valid]
         _set('total', len(valid))
         _set('progress', 0)
 
-        # Embed in batches, updating progress after each batch
+        # Reuse vectors from the current live table when content is unchanged.
+        t0 = time.perf_counter()
+        existing: Dict[str, tuple] = {}
+        try:
+            live = self._open_table()
+            if live is not None and 'content_hash' in live.schema.names:
+                arrow = live.to_arrow().select(['session_id', 'content_hash', 'vector'])
+                for sid, chash, vec in zip(
+                    arrow.column('session_id').to_pylist(),
+                    arrow.column('content_hash').to_pylist(),
+                    arrow.column('vector').to_pylist(),
+                ):
+                    if chash:
+                        existing[sid] = (chash, vec)
+        except Exception as exc:
+            _log.warning("rebuild: could not read existing index for reuse: %s", exc)
+            existing = {}
+        fetch_existing_s = time.perf_counter() - t0
+
+        all_embeddings = [None] * len(valid)
+        reused = 0
+        embedded = 0
+        # Walk the valid sessions in REBUILD_BATCH_SIZE batches; per batch,
+        # reuse unchanged vectors and embed only the misses. progress reaches
+        # len(valid) after the last batch.
+        t0 = time.perf_counter()
         batch_size = REBUILD_BATCH_SIZE
-        all_embeddings = []
-        for batch_start in range(0, len(texts), batch_size):
-            batch = texts[batch_start:batch_start + batch_size]
-            all_embeddings.extend(self._embed_many(batch, batch_size=batch_size))
-            _set('progress', min(batch_start + batch_size, len(texts)))
+        for batch_start in range(0, len(valid), batch_size):
+            idxs = range(batch_start, min(batch_start + batch_size, len(valid)))
+            misses = []
+            for i in idxs:
+                prior = existing.get(valid[i]['id'])
+                if prior is not None and prior[0] == hashes[i]:
+                    all_embeddings[i] = prior[1]
+                    reused += 1
+                else:
+                    misses.append(i)
+            texts = [_embed_text(valid[i]['title'], valid[i].get('summary')) for i in misses]
+            for i, vec in zip(misses, self._embed_many(texts, batch_size=batch_size)):
+                all_embeddings[i] = vec
+            embedded += len(misses)
+            _set('progress', min(batch_start + batch_size, len(valid)))
+        embed_s = time.perf_counter() - t0
 
         _set('phase', 'building_table')
+        t_build = time.perf_counter()
 
         data = []
         for i, s in enumerate(valid):
@@ -631,6 +684,7 @@ class LanceIndex:
                 'summary': (s.get('summary') or '')[:2000],
                 'tags': tags_raw if isinstance(tags_raw, str) else json.dumps(tags_raw),
                 'vector': all_embeddings[i],
+                'content_hash': hashes[i],
             })
 
         # Build in a temp directory, then atomically swap
@@ -664,6 +718,8 @@ class LanceIndex:
                     indexed = len(data) - len(rejected)
                 if tmp_table.count_rows() != indexed:
                     raise RuntimeError('Rebuild candidate row count mismatch')
+                build_table_s = time.perf_counter() - t_build
+                t_swap = time.perf_counter()
                 # Release candidate handles before exact same-filesystem renames.
                 del tmp_table
                 del tmp_db
@@ -689,6 +745,7 @@ class LanceIndex:
                     raise
                 self._db = None
                 self._table = None
+                swap_s = time.perf_counter() - t_swap
         finally:
             # Each publication owns its unique staging/retired paths. Recursive
             # cleanup is outside primary writer exclusion.
@@ -710,4 +767,12 @@ class LanceIndex:
             'total_in_db': len(sessions),
             'exclusions': exclusions,
             'elapsed_s': elapsed,
+            'reused': reused,
+            'embedded': embedded,
+            'timings': {
+                'fetch_existing_s': fetch_existing_s,
+                'embed_s': embed_s,
+                'build_table_s': build_table_s,
+                'swap_s': swap_s,
+            },
         }
