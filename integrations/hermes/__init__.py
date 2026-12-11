@@ -2,7 +2,11 @@
 LoreConvo memory provider for Hermes Agent.
 
 Wraps LoreConvo's SessionDatabase directly — no MCP, no stdio.
-Same ~/.loreconvo/sessions.db, same schema, same data.
+Same schema and tools as LoreConvo elsewhere. By default each Hermes profile
+gets its own store at <hermes_home>/loreconvo/sessions.db. Set
+LORECONVO_HERMES_SHARED_STORE=1 to share ~/.loreconvo/sessions.db with Claude
+Code and other LoreConvo clients. LORECONVO_DB, when set, always wins.
+The Pro key is read through Hermes's secret scope when available.
 
 Activate with: hermes memory setup  (select "loreconvo")
 Or:             memory.provider: loreconvo  in config.yaml
@@ -57,6 +61,45 @@ def _import_loreconvo(module: str):
     """Import a loreconvo core submodule from the installed package."""
     import importlib
     return importlib.import_module(f"loreconvo.core.{module}")
+
+def _resolve_db_path(hermes_home: Any = None) -> Optional[Path]:
+    """Pick the DB path. None means default discovery (LORECONVO_DB / shared)."""
+    if os.environ.get("LORECONVO_DB"):
+        return None
+    if os.environ.get("LORECONVO_HERMES_SHARED_STORE", "").strip().lower() in ("1", "true"):
+        return None
+    home = hermes_home or os.environ.get("HERMES_HOME") or (Path.home() / ".hermes")
+    return Path(home) / "loreconvo" / "sessions.db"
+
+
+def _read_pro_key() -> str:
+    """Read the Pro key via Hermes secret scope; env only if the scope is absent."""
+    import importlib
+    try:
+        scope = importlib.import_module("agent.secret_scope")
+        getter = scope.get_secret
+    except (ImportError, AttributeError):
+        return os.environ.get("LORECONVO_PRO", "") or ""
+    try:
+        value = getter("LORECONVO_PRO")
+    except Exception:
+        return ""
+    return value if isinstance(value, str) and value else ""
+
+
+def _make_config(db_path: Optional[Path], key: str) -> Any:
+    """Build a Config whose is_pro honors a key that is not in os.environ."""
+    base = _import_loreconvo("config").Config
+
+    class _HermesConfig(base):  # type: ignore
+        @property
+        def is_pro(self) -> bool:
+            if key:
+                return _import_loreconvo("license").is_pro_licensed(env_value=key)
+            return base.is_pro.fget(self)
+
+    return _HermesConfig(db_path=str(db_path) if db_path else "")
+
 
 # -- Hermes imports (only available inside Hermes runtime) -------------------
 try:
@@ -121,7 +164,10 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         agent_context = kwargs.get("agent_context", "primary")
         self._is_primary = agent_context not in ("cron", "flush", "subagent")
         try:
-            self._db = SessionDatabase()
+            db_path = _resolve_db_path(kwargs.get("hermes_home"))
+            config = _make_config(db_path, _read_pro_key())
+            self._db = SessionDatabase(config=config)
+            logger.info("LoreConvo store: %s", config.db_path)
             self._initialized = True
             logger.info(
                 "LoreConvo memory provider initialized (session=%s, project=%s, primary=%s)",
@@ -332,7 +378,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
 
         is_pro = False
         try:
-            key = os.environ.get("LORECONVO_PRO")
+            key = _read_pro_key()
             if not key:
                 try:
                     license_store = _import_loreconvo("license_store")

@@ -183,7 +183,7 @@ LoreConvo is listed in the Hermes plugin catalog and can be installed with one c
 
 ### Option A: Hermes Plugin Catalog (Recommended for simplest setup)
 
-This is the simplest way to add LoreConvo to Hermes. The catalog installs LoreConvo as a native Hermes memory provider -- it reads and writes the same `~/.loreconvo/sessions.db` as your other LoreConvo clients.
+This is the simplest way to add LoreConvo to Hermes. The catalog installs LoreConvo as a native Hermes memory provider. By default it keeps Hermes memory in a per-profile database at `<hermes_home>/loreconvo/sessions.db` (for example `~/.hermes/loreconvo/sessions.db`, or the directory of a named Hermes profile). To share one store with Claude Code and your other LoreConvo clients instead, set `LORECONVO_HERMES_SHARED_STORE=1` (see question 2 below). An explicit `LORECONVO_DB` path overrides both defaults.
 
 > **Tool coverage note (v0.10.20+):** The catalog integration exposes a registry-derived tool set with the `loreconvo_` prefix: `loreconvo_search_sessions`, `loreconvo_get_context_for`, `loreconvo_save_memory_item`, and more. MCP-only tools (`configure_tools`, `inject_agent_context`) are excluded. Pro gating applies. If you need the full <!-- mcp-tool-count:user_facing -->46<!-- /mcp-tool-count -->-tool MCP suite for non-Hermes contexts, use Option B instead.
 >
@@ -195,19 +195,22 @@ This is the simplest way to add LoreConvo to Hermes. The catalog installs LoreCo
 hermes plugins install loreconvo
 ```
 
-The installer shows a disclosure and asks four questions:
+The installer shows a disclosure and asks five questions:
 
 1. **`LORECONVO_HERMES_PROJECT`:** The default project name for sessions Hermes saves to LoreConvo.
    - Press Enter (leave it empty) unless you want every Hermes session filed under a specific project name. An empty value means LoreConvo uses `"hermes"` as the project, which is correct for most setups. You can change this later in `~/.hermes/.env`.
 
-2. **`LORECONVO_PRO`:** Your Pro license key (optional).
+2. **`LORECONVO_HERMES_SHARED_STORE`:** Shared store opt-in (optional).
+   - Leave empty to keep Hermes memory in the per-profile database described above. Enter `1` to use the shared `~/.loreconvo/sessions.db` instead, so Hermes and Claude Code read the same sessions. You can change this later in `~/.hermes/.env`.
+
+3. **`LORECONVO_PRO`:** Your Pro license key (optional).
    - Press Enter to skip if you are on the free tier. If you have a Pro key (starts with `LAB-`), paste it here to unlock Pro features (unlimited sessions, semantic search, and more) in Hermes sessions. An existing key already on disk is used automatically if you leave this blank.
 
-3. **"Enable 'loreconvo' now?":** Answer `y`.
+4. **"Enable 'loreconvo' now?":** Answer `y`.
    - Hermes plugins install disabled by default. This step activates the plugin for your current profile.
    - **Important:** Enabling the plugin does NOT automatically set it as your memory provider. To use LoreConvo as Hermes memory, run `hermes memory setup` and select `loreconvo`, or manually add `memory.provider: loreconvo` to `~/.hermes/config.yaml`. Once activated, LoreConvo will prefetch relevant sessions at the start of each turn and save each turn to your session database.
 
-4. **"Prepare these with Hermes through PM now?" (Python deps):** Answer `y`.
+5. **"Prepare these with Hermes through PM now?" (Python deps):** Answer `y`.
    - This installs the `loreconvo` package into Hermes' managed Python environment. If you answer `n`, run these two commands afterwards:
      ```bash
      hermes plugins enable loreconvo
@@ -222,6 +225,15 @@ hermes plugins doctor
 ```
 
 You should see `loreconvo` listed as enabled with manifest, import, and registration checks all passing. A warning that the pip dependency is not installed until the plugin is enabled is expected during a fresh install and resolves after enabling.
+
+#### Migrating from the shared store (existing Hermes users)
+
+If you installed an earlier version of the LoreConvo Hermes plugin, your Hermes sessions are in the shared `~/.loreconvo/sessions.db`. The new default looks in the per-profile database instead, so earlier Hermes sessions will not appear until you choose one of these options:
+
+- **Keep using the shared store:** add `LORECONVO_HERMES_SHARED_STORE=1` to `~/.hermes/.env` and restart the Hermes gateway. Hermes keeps reading and writing `~/.loreconvo/sessions.db`, as before.
+- **Move to the per-profile store:** copy the sessions into the profile with LoreConvo export and import (`export_sessions` from the shared store, then `import_sessions` into the profile's database). The shared `~/.loreconvo/sessions.db` stays in place for Claude Code and your other clients. Do not copy the SQLite file by hand while any LoreConvo process is running.
+
+Option B (MCP server) is unchanged and still uses `~/.loreconvo`.
 
 ---
 

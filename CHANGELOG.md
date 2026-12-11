@@ -4,6 +4,14 @@
 
 ### Changed
 
+- SH-107740 (PR #161035): the Hermes catalog provider now defaults to a
+  per-profile store at `<hermes_home>/loreconvo/sessions.db`. Set
+  `LORECONVO_HERMES_SHARED_STORE=1` to keep using the shared
+  `~/.loreconvo/sessions.db`; an explicit `LORECONVO_DB` still overrides both.
+  The Pro key is read through Hermes's secret scope
+  (`agent.secret_scope.get_secret('LORECONVO_PRO')`), with the `LORECONVO_PRO`
+  environment variable as fallback on older Hermes hosts. Migration steps:
+  see "Migrating from the shared store" in `ron_skills/loreconvo/INSTALL.md`.
 - SH-108210: summarizer provider and model are now an explicit user choice.
   New settings `LORECONVO_SUMMARIZER_API_TYPE` (`anthropic`, `openai`,
   `openrouter`, `ollama`, `openai-compatible`), `LORECONVO_SUMMARIZER_MODEL`,
