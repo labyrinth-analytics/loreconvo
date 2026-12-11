@@ -57,6 +57,10 @@ _SESSION_CORE_CLOSURE = (
     "core/license_store.py",
     "core/license.py",
     "core/loredocs_bridge.py",
+    "core/db_graph.py",
+    "core/db_portability.py",
+    "core/db_semantic.py",
+    "core/db_memory_items.py",
     "core/database.py",
 )
 
