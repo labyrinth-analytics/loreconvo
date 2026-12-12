@@ -86,7 +86,11 @@ _SIMPLE_PRESETS = {
 # The only request-body knobs an overlay may add. A provider needing another
 # one is a reviewed one-line change here, not an open channel. model,
 # messages, system, stream, tools and the token-limit fields are never allowed.
-EXTRA_BODY_ALLOWED = frozenset({"store", "reasoning_effort", "temperature", "top_p", "seed"})
+# "think" must be a bool; "options" is a validated nested object limited to
+# {"num_ctx": int 1024-1048576} (Ollama context window). Both are checked in
+# _validate_extra_body; every other key is a flat scalar.
+EXTRA_BODY_ALLOWED = frozenset({"store", "reasoning_effort", "temperature", "top_p", "seed",
+                                "think", "options"})
 MAX_TOKENS_FIELDS = frozenset({"max_tokens", "max_completion_tokens"})
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
@@ -247,7 +251,14 @@ def _validate_extra_body(raw):
     for key, value in raw.items():
         if key not in EXTRA_BODY_ALLOWED:
             raise BackendConfigError("extra_body contains a key outside the allowlist")
-        if isinstance(value, bool):
+        if key == "think":
+            if not isinstance(value, bool):
+                raise BackendConfigError("extra_body think must be true or false")
+        elif key == "options":
+            if not isinstance(value, dict) or set(value) != {"num_ctx"}:
+                raise BackendConfigError("extra_body options must be an object with only num_ctx")
+            _int_in_range(value["num_ctx"], 1024, 1048576, "extra_body options.num_ctx")
+        elif isinstance(value, bool):
             pass
         elif isinstance(value, (int, float)):
             if not math.isfinite(value):

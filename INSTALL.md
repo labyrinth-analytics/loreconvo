@@ -649,7 +649,7 @@ Then set `LORECONVO_MY_PROVIDER_API_KEY` in the environment. Rules:
 
 - `protocol` is `openai-chat` or `anthropic-messages` (for the latter, `base_url` is the complete Messages endpoint).
 - `base_url` must be `https://`. Plain `http://` is accepted only for `127.0.0.1`, `::1` or `localhost`, and those loopback targets bypass any `HTTP(S)_PROXY`. No userinfo, query or fragment. HTTP redirects are refused, so a key is never forwarded to another host.
-- `extra_body` may contain only `store`, `reasoning_effort`, `temperature`, `top_p` and `seed`, with plain values. `max_tokens_field` may be `max_tokens` (default) or `max_completion_tokens` for endpoints that require the newer name.
+- `extra_body` may contain only `store`, `reasoning_effort`, `temperature`, `top_p` and `seed`, with plain values; it may also contain `think` (`true` or `false`) and `options` with only `num_ctx` (an integer from 1024 to 1048576), for example for a local Ollama overlay. `max_tokens_field` may be `max_tokens` (default) or `max_completion_tokens` for endpoints that require the newer name.
 - Limits: `max_input_chars` 1000 to 2000000, `max_output_tokens` 64 to 8192, `timeout_s` 1 to 300 (1 to 900 for loopback `http://` openai-chat backends, where the default is 600; other backends default to 60).
 - A backend id matches `^[a-z][a-z0-9-]{0,31}$`, may not reuse a built-in id, and may not derive a built-in key name (so `anthropic` is rejected). Keys are read only from the environment, never from `config.json`.
 - Daily cap (`LORECONVO_SUMMARIZER_DAILY_CAP`) and the per-session retry budget apply to every backend.
