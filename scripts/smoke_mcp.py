@@ -228,16 +228,27 @@ ROUND_TRIPS = {
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
-async def run(product: str, repo_root: Path) -> int:
+def plugin_launch_params(product: str, plugin_root: Path, env: dict) -> StdioServerParameters:
+    """Portal command from <plugin_root>/.mcp.json with ${CLAUDE_PLUGIN_ROOT} expanded."""
+    entry = json.loads((plugin_root / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"][product]
+    root = str(plugin_root)
+    args = [a.replace("${CLAUDE_PLUGIN_ROOT}", root) for a in entry["args"]]
+    merged = dict(env)
+    merged["PYTHONDONTWRITEBYTECODE"] = "1"  # never dirty the checked-in plugin tree
+    merged.update({k: v for k, v in entry.get("env", {}).items() if k.startswith("PYTHON")})
+    return StdioServerParameters(command=entry["command"], args=args, env=merged)
+
+
+async def run(product: str, repo_root: Path, plugin_root: Path | None = None) -> int:
     cfg = PRODUCTS[product]
-    server_py = repo_root / cfg["server_py"]
+    server_py = (plugin_root / (cfg["module"].replace(".", "/") + ".py")) if plugin_root else repo_root / cfg["server_py"]
     if not server_py.exists():
         print(f"[FAIL] server source not found at {server_py}")
         return 1
     registered, conditional = count_tools(server_py)
     print(
         f"[INFO] {product}: {registered} registered + {conditional} conditional "
-        f"tools (from {cfg['server_py']})"
+        f"tools (from {server_py})"
     )
 
     # Isolate data + strip any leaked Pro/dev tier from the environment.
@@ -250,11 +261,14 @@ async def run(product: str, repo_root: Path) -> int:
     else:
         env["LOREDOCS_ROOT"] = tmp
 
-    server_params = StdioServerParameters(
-        command=sys.executable,
-        args=["-m", cfg["module"]],
-        env=env,
-    )
+    if plugin_root:
+        server_params = plugin_launch_params(product, plugin_root, env)
+    else:
+        server_params = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", cfg["module"]],
+            env=env,
+        )
 
     async def _run() -> int:
         async with stdio_client(server_params) as (read_stream, write_stream):
@@ -319,8 +333,14 @@ def main() -> int:
         default=".",
         help="Repo root containing server.py source (default: current dir).",
     )
+    ap.add_argument(
+        "--plugin-root",
+        default=None,
+        help="Launch via the generated plugin/ root's .mcp.json (uv run launcher).",
+    )
     args = ap.parse_args()
-    return asyncio.run(run(args.product, Path(args.repo_root)))
+    plugin_root = Path(args.plugin_root).resolve() if args.plugin_root else None
+    return asyncio.run(run(args.product, Path(args.repo_root), plugin_root))
 
 
 if __name__ == "__main__":

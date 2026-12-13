@@ -1,0 +1,81 @@
+{
+  "lock_sha256": "9955348e316faaf7148895fea9a3b0da2a3000e1b5f1b001945585849333e0d3",
+  "product": "loreconvo",
+  "schema_version": 1,
+  "source_commit": "21f18445af24f3ba84d882acbf44b8135c136b43",
+  "supported_targets": [
+    {
+      "label": "macOS arm64 >=14.0",
+      "macos_floor": "14.0",
+      "platform": "aarch64-apple-darwin",
+      "python": "3.11"
+    },
+    {
+      "label": "macOS arm64 >=14.0",
+      "macos_floor": "14.0",
+      "platform": "aarch64-apple-darwin",
+      "python": "3.12"
+    },
+    {
+      "label": "macOS arm64 >=14.0",
+      "macos_floor": "14.0",
+      "platform": "aarch64-apple-darwin",
+      "python": "3.13"
+    },
+    {
+      "label": "macOS arm64 >=14.0",
+      "macos_floor": "14.0",
+      "platform": "aarch64-apple-darwin",
+      "python": "3.14"
+    },
+    {
+      "label": "Linux x86_64 glibc >=2.28",
+      "macos_floor": null,
+      "platform": "x86_64-manylinux_2_28",
+      "python": "3.11"
+    },
+    {
+      "label": "Linux x86_64 glibc >=2.28",
+      "macos_floor": null,
+      "platform": "x86_64-manylinux_2_28",
+      "python": "3.12"
+    },
+    {
+      "label": "Linux x86_64 glibc >=2.28",
+      "macos_floor": null,
+      "platform": "x86_64-manylinux_2_28",
+      "python": "3.13"
+    },
+    {
+      "label": "Linux x86_64 glibc >=2.28",
+      "macos_floor": null,
+      "platform": "x86_64-manylinux_2_28",
+      "python": "3.14"
+    },
+    {
+      "label": "Linux aarch64 glibc >=2.28",
+      "macos_floor": null,
+      "platform": "aarch64-manylinux_2_28",
+      "python": "3.11"
+    },
+    {
+      "label": "Linux aarch64 glibc >=2.28",
+      "macos_floor": null,
+      "platform": "aarch64-manylinux_2_28",
+      "python": "3.12"
+    },
+    {
+      "label": "Linux aarch64 glibc >=2.28",
+      "macos_floor": null,
+      "platform": "aarch64-manylinux_2_28",
+      "python": "3.13"
+    },
+    {
+      "label": "Linux aarch64 glibc >=2.28",
+      "macos_floor": null,
+      "platform": "aarch64-manylinux_2_28",
+      "python": "3.14"
+    }
+  ],
+  "version": "0.13.0"
+}

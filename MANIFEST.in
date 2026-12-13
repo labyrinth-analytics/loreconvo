@@ -1,0 +1,2 @@
+# Generated plugin root is never part of the PyPI sdist (SH-108652)
+prune plugin
