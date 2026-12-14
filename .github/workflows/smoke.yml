@@ -41,3 +41,29 @@ jobs:
 
       - name: Smoke test the MCP server over stdio
         run: python scripts/smoke_mcp.py --product loreconvo
+
+  smoke-plugin:
+    # SH-108652: plugin mode -- the generated plugin/ root launched by the portal's
+    # uv run --frozen command. Windows is not a supported plugin target.
+    name: smoke-plugin (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.11', '3.12']
+
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Smoke test the plugin root over stdio
+        run: python scripts/smoke_mcp.py --product loreconvo --plugin-root plugin
