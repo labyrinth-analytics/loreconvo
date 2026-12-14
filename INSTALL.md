@@ -1023,6 +1023,15 @@ python -m loreconvo.cli verbatim backfill --apply  # write
 You can also set `LORECONVO_VERBATIM_CAPTURE=0` to turn capture off. Turning
 it off keeps text already stored until you delete it.
 
+**Backfill expectations.** `verbatim backfill --apply` restores text only from
+transcripts still on disk, so sessions whose transcript is gone stay
+summary-only; run the dry run first to see the counts. Cowork sessions are
+eligible through the same reader, but only when their transcript is found; a
+session with no known transcript is skipped. Sessions that already have stored
+text are skipped entirely, so partly stored sessions are not topped up. Backfill
+refuses to apply while capture is off. An explicit backfill restores text that
+`verbatim delete` removed, if the transcript still exists.
+
 ## Security note for Pro users
 
 When you enable the Pro tier and build the semantic index, LoreConvo creates a
