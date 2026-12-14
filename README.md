@@ -128,7 +128,7 @@ Once mounted, Cowork reads and writes to the same database as Claude Code. Sessi
 
 ### Claude Chat (Web)
 
-Chat doesn't support plugins, so LoreConvo provides a one-command bridge. Run this in your terminal:
+In the Claude Desktop app, install the LoreConvo plugin so Chat and Home get the skills (see the Claude Desktop section in INSTALL.md). In a browser at claude.ai, Chat doesn't support plugins, so LoreConvo provides a one-command bridge. Run this in your terminal:
 
 ```bash
 bash export-to-chat.sh

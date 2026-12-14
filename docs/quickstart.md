@@ -140,7 +140,8 @@ true versus what has changed.
 
 - **Cowork:** Hooks do not run automatically yet. Add LoreConvo instructions to your project CLAUDE.md so Claude checks for context at session start. See [COWORK_RESTORE.md](COWORK_RESTORE.md) for the recommended setup.
 
-- **Claude Chat:** Use the `export` command to copy session context to your clipboard, then paste it into Chat. See the [CLI Reference](cli_reference.md) for details.
+- **Claude Desktop (Chat and Home):** Install the LoreConvo plugin from the Labyrinth Analytics marketplace so the skills load, then add the MCP entry from INSTALL.md. Chat and Home do not save sessions automatically; save and recall by asking.
+- **Claude Chat in a browser (claude.ai):** Use the `export` command to copy session context to your clipboard, then paste it into Chat. See the [CLI Reference](cli_reference.md) for details.
 
 ---
 

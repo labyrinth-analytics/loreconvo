@@ -293,11 +293,48 @@ With tool search off, Hermes sends every tool definition to the model on each tu
 
 ---
 
-## Connecting to Claude Desktop (Chat)
+## Claude Desktop (Chat and Home): install the plugin so skills load
 
-Claude Desktop is the standalone desktop app (Cmd+Space, search "Claude"). You can add
-LoreConvo to it so the Chat tab has access to your session memory -- the same database
-that Claude Code uses.
+Claude Desktop is the standalone desktop app (Cmd+Space, search "Claude"). Chat and the
+merged Home tab need two things: the LoreConvo **skills** (they tell Claude when to recall
+and save) and the LoreConvo **MCP tools** (the server that reads and writes your database).
+The steps below install the skills. Adding the MCP server alone does not install the skills,
+so do both.
+
+### Install the plugin
+
+1. Open **Customize > Plugins > Add > Add marketplace**. Enter `labyrinth-analytics/claude-plugins` and click **Sync**.
+2. If Desktop shows "A marketplace with the same name ... already exists", the marketplace was already added (for example from Claude Code). Do not add it again. Cancel and browse the existing marketplace instead.
+3. Under **Plugins**, browse the marketplace list. Click **Add** on LoreConvo (v0.13.0).
+4. Quit Claude Desktop with **Cmd+Q** and reopen it. In Chat, ask Claude to list its LoreConvo skills. `loreconvo` and `using-loreconvo` should appear.
+
+If Chat still does not list the skills after step 4, add them under **Settings > Plugins > Add** by uploading the skill folder as a zip.
+
+### Before you install: remove duplicates
+
+- **Older uploaded copy.** If you uploaded LoreConvo by hand earlier (it shows as "By you" under Plugins), remove that copy first. Older copies carry older skills; a 0.3.0 copy lacks first-turn recall and checkpoint-save capture.
+- **Duplicate MCP server.** If you also have a Local dev MCP server named `loreconvo`, disable it. Two servers with the same name give Chat duplicate tools.
+
+### Chat on a second device
+
+The plugin install does not by itself give Chat on another device the LoreConvo tools. If Chat
+on that device needs them, also add the MCP entry in the next section on that device.
+
+### Using LoreConvo in Chat and Home
+
+Chat and Home do not run the Claude Code hooks, so nothing is saved or loaded unless you ask.
+
+- **Use a Chat Project.** Create a Project, add project instructions that tell Claude to check LoreConvo at the start and save to it at the end, and do your work in that Project.
+- **Start and end with plain phrases.** Say "pick up where we left off" to start and "wrap up" to end.
+- **A second checkpoint updates the same session.** A later checkpoint in the same conversation updates the session it created. It does not create a duplicate.
+- **Standalone Chat outside a Project does not save on its own.** Save and recall manually with the prompts in "Saving and recalling in Chat and Home" below.
+
+## Adding the LoreConvo MCP tools to Claude Desktop
+
+This section adds the MCP server, which gives Chat the LoreConvo tools. It does not install
+the skills; do the plugin install above as well.
+
+Claude Desktop lets Chat use your session memory -- the same database that Claude Code uses.
 
 ### Find your config file
 
@@ -364,7 +401,7 @@ List my 3 most recent LoreConvo sessions
 If LoreConvo is working, Claude returns sessions from your local `~/.loreconvo/` store --
 the same sessions you have in Claude Code.
 
-### Auto-save in Chat and Desktop Home
+### Saving and recalling in Chat and Desktop Home
 
 The SessionEnd and SessionStart hooks (above) are Claude Code-only. They do NOT run in Chat or the merged Desktop Home tab (Cowork was merged into Home in August 2026). To save sessions from these surfaces, use manual checkpoint saves:
 
