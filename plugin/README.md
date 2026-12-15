@@ -60,9 +60,9 @@ details a summary leaves out.
   with `[REDACTED]` before storage. This is pattern matching; it does not
   recognize every sensitive thing you might paste.
 - **Size:** roughly 50 to 70 KB per session.
-- **Which sessions get text:** Claude Code hook-captured sessions, and Cowork
-  sessions added through backfill. Sessions saved by hand from Chat, Codex,
-  Cursor or Hermes are summary-only in this release.
+- **Which sessions get text:** Claude Code hook-captured sessions, and past
+  sessions added through backfill (see below). Sessions saved by hand from
+  Chat, Codex, Cursor or Hermes are summary-only in this release.
 
 Turn it off, delete what is stored, or add past sessions from the bypass CLI:
 
@@ -76,6 +76,29 @@ python -m loreconvo.cli verbatim backfill --apply  # write
 
 You can also set `LORECONVO_VERBATIM_CAPTURE=0` to turn capture off. Turning
 it off keeps text already stored until you delete it.
+
+### What backfill can and cannot restore
+
+`verbatim backfill` only restores text whose transcript is still on disk. It
+reads the Claude Code transcript files under `~/.claude` (and the Cowork
+session folder, which uses the same reader). Expectations:
+
+- **Only surviving transcripts are used.** A session whose transcript is gone
+  stays summary-only. The share recovered depends on how many transcripts
+  your machine still has, so run the dry run first: it reports the exact
+  counts and writes nothing.
+- **Cowork sessions are eligible, but only when their transcript is found.**
+  Backfill does not guess a transcript for a Cowork session; sessions with no
+  known transcript are reported and skipped.
+- **Sessions that already have text are skipped.** This includes sessions the
+  hooks captured. Backfill never adds missing exchanges to a session that is
+  already partly stored.
+- **Backfill is refused while capture is off.** The dry run still works.
+- **An explicit backfill brings back deleted text.** After `verbatim delete`,
+  later captures do not store the text again, but `verbatim backfill --apply`
+  restores it from the transcript if the transcript still exists.
+- **Restored text is treated like captured text:** the same secret redaction
+  applies, and tool calls, tool results and thinking stay excluded.
 
 ## Quick Start
 
@@ -128,7 +151,7 @@ Once mounted, Cowork reads and writes to the same database as Claude Code. Sessi
 
 ### Claude Chat (Web)
 
-Chat doesn't support plugins, so LoreConvo provides a one-command bridge. Run this in your terminal:
+In the Claude Desktop app, install the LoreConvo plugin so Chat and Home get the skills (see the Claude Desktop section in INSTALL.md). In a browser at claude.ai, Chat doesn't support plugins, so LoreConvo provides a one-command bridge. Run this in your terminal:
 
 ```bash
 bash export-to-chat.sh
