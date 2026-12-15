@@ -2660,17 +2660,23 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             report["estimated_chars"] += sum(len(e) for e in exchanges)
             if not apply:
                 continue
-            with self._write_context():
-                _verbatim.record_source(
-                    self.conn, sid, surface, external_session_id=external_id,
-                    id_source="seed:session_id" if seeded_surface else None,
-                    transcript_path=path)
-                # An explicit backfill is the user asking for the text back,
-                # so it lifts an earlier delete's watermark (SH-106804).
-                self.conn.execute(
-                    "DELETE FROM session_text_purges WHERE session_id = ?", (sid,))
-                written = _verbatim.store_exchanges(
-                    self.conn, sid, surface, exchanges, redact_text, source="backfill")
+            with self._write_context() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    _verbatim.record_source(
+                        conn, sid, surface, external_session_id=external_id,
+                        id_source="seed:session_id" if seeded_surface else None,
+                        transcript_path=path)
+                    # An explicit backfill is the user asking for the text back,
+                    # so it lifts an earlier delete's watermark (SH-106804).
+                    conn.execute(
+                        "DELETE FROM session_text_purges WHERE session_id = ?", (sid,))
+                    written = _verbatim.store_exchanges(
+                        conn, sid, surface, exchanges, redact_text, source="backfill")
+                    conn.execute("COMMIT")
+                except BaseException:
+                    conn.execute("ROLLBACK")
+                    raise
             report["filled"] += 1
             report["chunks_written"] += written
         return report
