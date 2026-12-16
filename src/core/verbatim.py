@@ -9,9 +9,16 @@ storage_core.ensure_verbatim_schema; there is no DDL in this file.
 import json
 import os
 import re
+import shutil
+import sqlite3
 import stat
+import tempfile
+import time
+import urllib.parse
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 
 CONFIG_KEY = "verbatim_capture"
 ENV_VAR = "LORECONVO_VERBATIM_CAPTURE"
@@ -116,8 +123,13 @@ def read_claude_code_exchanges(transcript_path, extra_roots=()):
                     exchanges.append(["", [text]])
     except OSError:
         return []
+    return _format_exchanges(exchanges)
+
+
+def _format_exchanges(pairs):
+    """Format [user_text, [reply, ...]] pairs as one string per exchange."""
     out = []
-    for user_text, replies in exchanges:
+    for user_text, replies in pairs:
         parts = []
         if user_text:
             parts.append("User: " + user_text)
@@ -161,21 +173,365 @@ def chunk_exchange(text, max_chars=MAX_CHUNK_CHARS):
     return pieces
 
 
-# surface -> reader. Cowork sessions keep a Claude Code format transcript
-# on the host (spec Appendix A), so they share the reader.
-READERS = {
-    "claude_code": read_claude_code_exchanges,
-    "cowork": read_claude_code_exchanges,
-}
+def _jsonl_stem(path):
+    """Transcript file stem for a *.jsonl path."""
+    return os.path.basename(path)[:-len(".jsonl")]
+
+
+class FormatDrift(Exception):
+    """A vendor container no longer parses (not merely unknown fields)."""
+
+    def __init__(self, reason="format_drift", detail=""):
+        super().__init__("%s: %s" % (reason, detail) if detail else reason)
+        self.reason = reason
+
+
+class SnapshotError(Exception):
+    """A snapshot could not be taken. reason is one of the closed set:
+    path_not_allowed, too_large, snapshot_unstable, snapshot_corrupt, timeout.
+    """
+
+    def __init__(self, reason, detail=""):
+        super().__init__("%s: %s" % (reason, detail) if detail else reason)
+        self.reason = reason
+
+
+ANTIGRAVITY_MAX_BYTES = 256 * 1024 * 1024
+_ANTIGRAVITY_SIDECARS = ("-wal", "-shm")
+_ANTIGRAVITY_ORDER_COLUMNS = ("step_index", "step_order", "id")
+_ANTIGRAVITY_STEM_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]*)\.db")
+# FIXME(SH-108609 T4): the step_type -> role mapping is EMPTY until the T4
+# spike confirms which step_type is user text and which is model text. With
+# an empty mapping the reader returns [] and never guesses. Filling
+# 'roles' ({step_type: 'user' | 'model'}) is the single switch that turns
+# the antigravity reader on (see SURFACES).
+ANTIGRAVITY_STEP_ROLES = {"version": 1, "roles": {}}
+
+_PB_MAX_DEPTH = 8
+_PB_MAX_FIELDS = 100000
+_PB_MAX_VARINT_BYTES = 10
+_PB_MAX_TOTAL_BYTES = 64 * 1024 * 1024
+
+
+class _PbBudget:
+    def __init__(self):
+        self.fields = 0
+        self.total = 0
+
+
+def _pb_varint(buf, pos):
+    result = 0
+    shift = 0
+    for i in range(_PB_MAX_VARINT_BYTES):
+        if pos + i >= len(buf):
+            raise FormatDrift("protobuf_framing", "truncated varint")
+        byte = buf[pos + i]
+        result |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return result, pos + i + 1
+        shift += 7
+    raise FormatDrift("protobuf_framing", "varint longer than 10 bytes")
+
+
+def _pb_walk(buf, budget, depth):
+    if depth > _PB_MAX_DEPTH:
+        raise FormatDrift("protobuf_nesting", "nesting deeper than 8")
+    budget.total += len(buf)
+    if budget.total > _PB_MAX_TOTAL_BYTES:
+        raise FormatDrift("protobuf_limit", "decoded bytes cap")
+    out = []
+    pos = 0
+    end = len(buf)
+    while pos < end:
+        budget.fields += 1
+        if budget.fields > _PB_MAX_FIELDS:
+            raise FormatDrift("protobuf_limit", "field count cap")
+        tag, pos = _pb_varint(buf, pos)
+        number, wire = tag >> 3, tag & 7
+        if number == 0:
+            raise FormatDrift("protobuf_framing", "field number 0")
+        if wire == 0:
+            value, pos = _pb_varint(buf, pos)
+        elif wire == 1 or wire == 5:
+            size = 8 if wire == 1 else 4
+            if size > end - pos:
+                raise FormatDrift("protobuf_framing", "truncated fixed field")
+            value = bytes(buf[pos:pos + size])
+            pos += size
+        elif wire == 2:
+            size, pos = _pb_varint(buf, pos)
+            if size > end - pos:
+                raise FormatDrift("protobuf_framing", "length exceeds remaining bytes")
+            value = bytes(buf[pos:pos + size])
+            pos += size
+        elif wire in (3, 4):
+            raise FormatDrift("protobuf_group", "group wire types are not accepted")
+        else:
+            raise FormatDrift("protobuf_framing", "invalid wire type %d" % wire)
+        out.append((number, wire, value))
+    return out
+
+
+def decode_protobuf(buf):
+    """Walk one protobuf message: list of (field_number, wire_type, value).
+
+    Length-delimited values stay bytes. Any violation of the bounds (nesting
+    8, 100,000 fields, 10-byte varints, declared length within the remaining
+    bytes, no group wire types, 64 MB cumulative) raises FormatDrift.
+    """
+    return _pb_walk(bytes(buf), _PbBudget(), 0)
+
+
+def _pb_text(value):
+    """value decoded as text, or None when it does not look like text."""
+    if not value:
+        return None
+    try:
+        text = value.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    for ch in text:
+        if ord(ch) < 0x20 and ch not in "\n\r\t":
+            return None
+    return text if text.strip() else None
+
+
+def _pb_strings(buf, budget, depth):
+    """UTF-8 text fields in order, descending into nested messages.
+
+    A length-delimited value that reads as text is text; otherwise it is
+    tried as a nested message, and skipped if it does not parse as one.
+    Limit violations (nesting, counts, bytes) always propagate.
+    """
+    strings = []
+    for _number, wire, value in _pb_walk(buf, budget, depth):
+        if wire != 2:
+            continue
+        text = _pb_text(value)
+        if text is not None:
+            strings.append(text)
+            continue
+        try:
+            strings.extend(_pb_strings(value, budget, depth + 1))
+        except FormatDrift as exc:
+            if exc.reason != "protobuf_framing":
+                raise
+    return strings
+
+
+def _antigravity_identity(path):
+    st = os.lstat(path)
+    return st.st_dev, st.st_ino
+
+
+def _is_busy(exc):
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None:
+        return (code & 0xFF) in (5, 6)
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
+
+
+def _is_corrupt(exc):
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None and (code & 0xFF) in (11, 26):
+        return True
+    msg = str(exc).lower()
+    return "malformed" in msg or "not a database" in msg
+
+
+@contextmanager
+def snapshot_antigravity_db(path, extra_roots=()):
+    """Yield a sqlite3 connection on a private, coherent copy of an
+    Antigravity conversation database (SH-108609 T5).
+
+    The copy is made by SQLite's own backup (one step, one read lock), never
+    by copying .db and -wal as separate files. The temp dir is removed on exit.
+    Raises SnapshotError(reason) for every refusal.
+    """
+    try:
+        resolved, _root, authorized = _transcript_target(path, extra_roots)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise SnapshotError("path_not_allowed", str(exc))
+    expected = (authorized.st_dev, authorized.st_ino)
+    total = authorized.st_size
+    uid = os.geteuid()
+    for suffix in _ANTIGRAVITY_SIDECARS:
+        try:
+            side = os.lstat(str(resolved) + suffix)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise SnapshotError("path_not_allowed", str(exc))
+        if not stat.S_ISREG(side.st_mode) or side.st_uid != uid:
+            raise SnapshotError("path_not_allowed", "sidecar %s is not allowed" % suffix)
+        if suffix == "-wal":
+            total += side.st_size
+    if total > ANTIGRAVITY_MAX_BYTES:
+        raise SnapshotError("too_large", "%d bytes" % total)
+
+    tmpdir = tempfile.mkdtemp(prefix="loreconvo_ag_")
+    dst = None
+    try:
+        os.chmod(tmpdir, 0o700)
+        dst_path = os.path.join(tmpdir, "snapshot.db")
+        quoted = urllib.parse.quote(str(resolved))
+        for attempt in (0, 1):
+            src = None
+            dst = None
+            try:
+                src = sqlite3.connect(f"file:{quoted}?mode=ro", uri=True, timeout=1)
+                try:
+                    now = _antigravity_identity(resolved)
+                except OSError as exc:
+                    raise SnapshotError("path_not_allowed", str(exc))
+                if now != expected:
+                    raise SnapshotError("path_not_allowed", "identity changed")
+                dst = sqlite3.connect(dst_path)
+                # The copy holds conversation text: overwrite freed pages.
+                dst.execute("PRAGMA secure_delete=ON")
+                src.backup(dst, pages=-1)
+                break
+            except sqlite3.Error as exc:
+                if dst is not None:
+                    dst.close()
+                    dst = None
+                if _is_corrupt(exc):
+                    raise SnapshotError("snapshot_corrupt", str(exc))
+                if _is_busy(exc):
+                    if attempt == 0:
+                        time.sleep(0.2)
+                        continue
+                    raise SnapshotError("snapshot_unstable", str(exc))
+                raise SnapshotError("snapshot_unstable", str(exc))
+            finally:
+                if src is not None:
+                    src.close()
+        yield dst
+    finally:
+        if dst is not None:
+            dst.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def read_antigravity_exchanges(path, extra_roots=(), deadline=None, step_roles=None):
+    """Return one string per exchange from an Antigravity conversation db.
+
+    step_roles maps step_type -> 'user' | 'model'; the default is the
+    versioned ANTIGRAVITY_STEP_ROLES['roles']. With no mapping nothing is
+    guessed and the result is [] (no_text). deadline is a time.monotonic()
+    value; passing it raises SnapshotError('timeout').
+    """
+    roles = ANTIGRAVITY_STEP_ROLES["roles"] if step_roles is None else step_roles
+    if not roles:
+        return []
+    with snapshot_antigravity_db(path, extra_roots=extra_roots) as conn:
+        try:
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(steps)")}
+            order = next((c for c in _ANTIGRAVITY_ORDER_COLUMNS if c in cols), None)
+            if "step_type" not in cols or "payload" not in cols or order is None:
+                raise FormatDrift("steps_schema", "steps table or columns missing")
+            rows = conn.execute(
+                "SELECT step_type, payload FROM steps ORDER BY %s" % order)
+            pairs = []
+            for step_type, payload in rows:
+                if deadline is not None and time.monotonic() > deadline:
+                    raise SnapshotError("timeout")
+                role = roles.get(step_type)
+                if role not in ("user", "model") or not isinstance(payload, (bytes, bytearray)):
+                    continue
+                text = "\n".join(_pb_strings(bytes(payload), _PbBudget(), 0)).strip()
+                if not text:
+                    continue
+                if role == "user":
+                    pairs.append([text, []])
+                elif pairs:
+                    pairs[-1][1].append(text)
+                else:
+                    pairs.append(["", [text]])
+        except sqlite3.DatabaseError as exc:
+            if _is_corrupt(exc):
+                raise SnapshotError("snapshot_corrupt", str(exc))
+            raise
+    return _format_exchanges(pairs)
+
+
+def _antigravity_stem(path):
+    """Conversation id for a <id>.db file, or None when the name is not strict."""
+    m = _ANTIGRAVITY_STEM_RE.fullmatch(os.path.basename(path))
+    return m.group(1) if m else None
+
+
+@dataclass(frozen=True)
+class TranscriptSurface:
+    """The one description of a tool surface (SH-108609).
+
+    id_env_var: environment variable carrying the tool's own session id.
+    root: directory scanned by backfill (None until a reader exists).
+    glob: pattern under root for transcript files.
+    allowed_root: root authorized for reads when it differs from root.
+    reader: callable(path, extra_roots=()) -> list of exchange strings.
+    trigger: how text arrives: 'hook' or 'backfill'.
+    stem_of: callable(path) -> the id a transcript file is named by.
+    """
+    name: str
+    id_env_var: object
+    root: object
+    glob: object
+    reader: object
+    trigger: str
+    stem_of: object = _jsonl_stem
+    allowed_root: object = None
+
+
+# Cowork sessions keep a Claude Code format transcript on the host
+# (spec Appendix A), so they share the reader. claude_code is authorized
+# under ~/.claude but backfilled from ~/.claude/projects.
+SURFACES = MappingProxyType({
+    "claude_code": TranscriptSurface(
+        "claude_code", None, "~/.claude/projects", "*/*.jsonl",
+        read_claude_code_exchanges, "hook", allowed_root="~/.claude"),
+    "cowork": TranscriptSurface(
+        "cowork", None,
+        "~/Library/Application Support/Claude/local-agent-mode-sessions",
+        "*/*/local_*/.claude/projects/*/*.jsonl",
+        read_claude_code_exchanges, "hook"),
+    "codex": TranscriptSurface(
+        "codex", "CODEX_THREAD_ID", None, None, None, "hook"),
+    "cursor": TranscriptSurface(
+        "cursor", "CURSOR_CONVERSATION_ID", None, None, None, "hook"),
+    "hermes": TranscriptSurface(
+        "hermes", "HERMES_SESSION_ID", None, None, None, "hook"),
+    # The reader stays off until ANTIGRAVITY_STEP_ROLES['roles'] is filled in.
+    "antigravity": TranscriptSurface(
+        "antigravity", None, "~/.gemini/antigravity/conversations", "{id}.db",
+        read_antigravity_exchanges if ANTIGRAVITY_STEP_ROLES["roles"] else None,
+        "backfill", stem_of=_antigravity_stem),
+})
+
+
+# surface -> reader. A plain dict: tests monkeypatch.setitem on it.
+READERS = {s.name: s.reader for s in SURFACES.values() if s.reader is not None}
+
+
+def _allowed_roots_from_registry():
+    roots = []
+    for s in SURFACES.values():
+        root = s.allowed_root or s.root
+        if root is not None and root not in roots:
+            roots.append(root)
+    return tuple(roots)
 
 
 # Directories a transcript may be read from. Keep in step with the roots
 # auto_save._is_valid_transcript_path accepted before SH-106224; the Cowork
-# root is the one addition (spec Appendix A).
-ALLOWED_TRANSCRIPT_ROOTS = (
-    "~/.claude",
-    "~/Library/Application Support/Claude/local-agent-mode-sessions",
-)
+# root is the one addition (spec Appendix A). Tests monkeypatch this global.
+ALLOWED_TRANSCRIPT_ROOTS = _allowed_roots_from_registry()
+
+
+def allowed_roots():
+    """Current authorized transcript roots (reads the module global)."""
+    return ALLOWED_TRANSCRIPT_ROOTS
 
 
 def _transcript_target(path, extra_roots=()):
@@ -459,17 +815,24 @@ def _trim_passage(passage, max_chars=300):
 # to commands the agent runs (tested 2026-11-14, spec Appendix A). First
 # match wins. Codex also sets CODEX_SESSION_ID, the root conversation; the
 # thread id is recorded because it names the transcript of whoever saved.
-_EXTERNAL_ID_VARS = (
-    ("codex", "CODEX_THREAD_ID"),
-    ("cursor", "CURSOR_CONVERSATION_ID"),
-    ("hermes", "HERMES_SESSION_ID"),
-)
+_EXTERNAL_ID_VARS = tuple(
+    (s.name, s.id_env_var) for s in SURFACES.values() if s.id_env_var)
 
 
-# Surfaces an external session id may belong to: the ones with a transcript
-# reader plus the ones whose id is read from the environment (SH-106804).
-EXTERNAL_SURFACES = tuple(sorted(set(READERS) | {s for s, _ in _EXTERNAL_ID_VARS}))
+# Surfaces an external session id may belong to: every registry surface.
+EXTERNAL_SURFACES = tuple(sorted(SURFACES))
 MAX_EXTERNAL_ID_CHARS = 256
+
+
+def describe_surfaces():
+    """Surface-list text for the save_session docstring, from SURFACES."""
+    env = ", ".join("%s (%s)" % (s.id_env_var, s.name.capitalize())
+                    for s in SURFACES.values() if s.id_env_var)
+    names = sorted(SURFACES)
+    quoted = ", ".join("'%s'" % n for n in names[:-1]) + " or '%s'" % names[-1]
+    return ("Read it from your environment when present: %s. "
+            "Omit it if none is set.\n"
+            "Valid external_surface values: %s." % (env, quoted))
 
 
 def detect_external_session(environ=None):

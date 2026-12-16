@@ -2553,13 +2553,11 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
     # Where each surface keeps transcripts, as glob patterns under the root.
     _TRANSCRIPT_ROOTS = {
-        "claude_code": "~/.claude/projects",
-        "cowork": "~/Library/Application Support/Claude/local-agent-mode-sessions",
-    }
+        s.name: s.root for s in _verbatim.SURFACES.values()
+        if s.reader is not None and s.root is not None}
     _TRANSCRIPT_GLOBS = {
-        "claude_code": "*/*.jsonl",
-        "cowork": "*/*/local_*/.claude/projects/*/*.jsonl",
-    }
+        s.name: s.glob for s in _verbatim.SURFACES.values()
+        if s.reader is not None and s.root is not None}
 
     def verbatim_status(self) -> dict:
         row = self.conn.execute(

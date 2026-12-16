@@ -391,7 +391,7 @@ def capture_verbatim(db_path, session_id, transcript_path):
             ensure_schema(conn)
             return _verbatim.capture_transcript(
                 conn, session_id, transcript_path, redact_text,
-                os.path.dirname(db_path), surface="claude_code",
+                os.path.dirname(db_path), surface=_verbatim.SURFACES["claude_code"].name,
                 external_session_id=session_id, id_source="hook:session_id",
                 source="hook")
         finally:

@@ -294,8 +294,8 @@ def save_session(
             transcript later. Read it from your environment when present:
             CODEX_THREAD_ID (Codex), CURSOR_CONVERSATION_ID (Cursor),
             HERMES_SESSION_ID (Hermes). Omit it if none is set.
-        external_surface: Which tool that id belongs to: 'codex', 'cursor',
-            'hermes', 'claude_code' or 'cowork'. Optional; identifies the
+        external_surface: Which tool that id belongs to: 'antigravity', 'codex',
+            'cursor', 'hermes', 'claude_code' or 'cowork'. Optional; identifies the
             vendor when saving sessions from external tools even without
             an external_session_id.
     """
