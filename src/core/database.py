@@ -2581,11 +2581,21 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         if transcript_roots:
             roots = dict(transcript_roots)
         index = {}
+        ambiguous = set()
         for surface, root in roots.items():
             pattern = os.path.join(os.path.expanduser(root), self._TRANSCRIPT_GLOBS[surface])
-            for path in glob.glob(pattern):
-                stem = os.path.basename(path)[:-len(".jsonl")]
-                index.setdefault((surface, stem), path)
+            stem_of = _verbatim.SURFACES[surface].stem_of
+            for path in sorted(glob.glob(pattern)):
+                stem = stem_of(path)
+                if stem is None:
+                    continue
+                key = (surface, stem)
+                if key in index and index[key] != path:
+                    ambiguous.add(key)
+                    continue
+                index[key] = path
+        for key in ambiguous:
+            del index[key]
         return index
 
     def backfill_verbatim(self, apply: bool = False, transcript_roots=None) -> dict:
@@ -2648,7 +2658,10 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             if path is None:
                 report["no_transcript"] += 1
                 continue
-            exchanges = _verbatim.READERS[surface](path, extra_roots=extra_roots)
+            try:
+                exchanges = _verbatim.READERS[surface](path, extra_roots=extra_roots)
+            except (_verbatim.FormatDrift, _verbatim.SnapshotError):
+                exchanges = []
             if not exchanges:
                 report["no_transcript"] += 1
                 continue

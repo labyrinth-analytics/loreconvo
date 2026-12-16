@@ -398,6 +398,19 @@ def save_session(
                               "conversation was not recorded (%s)."
                               % type(exc).__name__)
 
+    verbatim_result = None
+    if external_session_id and external_surface:
+        try:
+            from core.storage_core import redact_text as _redact_text
+            from core.verbatim import capture_for_external
+            _db = _get_db()
+            with _db._write_context() as _conn:
+                verbatim_result = capture_for_external(
+                    _conn, saved_id, external_surface, external_session_id,
+                    _redact_text, Path(_db.config.db_path).parent)
+        except Exception as exc:
+            logger.warning("Verbatim capture failed: %s", exc)
+
     # first-use nudge
     config_exists = _onboard_config_path(_get_db()).exists()
     is_first_session = _get_db().session_count() == 1 and not config_exists
@@ -410,6 +423,9 @@ def save_session(
         result["warning"] = source_warning
     if fields_truncated:
         result["truncated"] = True
+    if verbatim_result and (verbatim_result["stored"]
+                            or verbatim_result["reason"] not in ("no_reader", "disabled")):
+        result["verbatim"] = verbatim_result
     if is_first_session:
         result["setup_tip"] = (
             "First session detected. Run loreconvo_onboard() to set up tag "

@@ -6,6 +6,7 @@ Callers pass in the redaction function. The tables are created by
 storage_core.ensure_verbatim_schema; there is no DDL in this file.
 """
 
+import inspect
 import json
 import os
 import re
@@ -462,6 +463,133 @@ def _antigravity_stem(path):
     return m.group(1) if m else None
 
 
+CODEX_MAX_BYTES = 256 * 1024 * 1024
+CODEX_MAX_LINE_BYTES = 4 * 1024 * 1024
+_CODEX_DRIFT_MIN_LINES = 20
+_CODEX_DRIFT_RATIO = 0.9
+_CODEX_INJECTED_PREFIXES = (
+    "# AGENTS.md instructions", "<environment_context>", "<user_instructions>")
+_CODEX_BLOCK_TYPE = {"user": "input_text", "assistant": "output_text"}
+_CODEX_STEM_RE = re.compile(
+    r"rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl")
+
+
+class TranscriptTooLarge(FormatDrift):
+    """A transcript exceeded the scan cap; nothing is stored."""
+
+    def __init__(self, detail=""):
+        super().__init__("too_large", detail)
+
+
+class IdMismatch(FormatDrift):
+    """The id inside a transcript is not the id it was looked up by."""
+
+    def __init__(self, detail=""):
+        super().__init__("id_mismatch", detail)
+
+
+def _codex_stem(path):
+    """Thread id of a rollout-<ts>-<id>.jsonl file, or None."""
+    m = _CODEX_STEM_RE.fullmatch(os.path.basename(path))
+    return m.group(1) if m else None
+
+
+def _codex_texts(payload):
+    """Text of a message payload for its role, or None when not wanted."""
+    if payload.get("type") != "message":
+        return None, None
+    role = payload.get("role")
+    block_type = _CODEX_BLOCK_TYPE.get(role)
+    content = payload.get("content")
+    if block_type is None or not isinstance(content, list):
+        return None, None
+    text = "\n\n".join(
+        b["text"] for b in content
+        if isinstance(b, dict) and b.get("type") == block_type
+        and isinstance(b.get("text"), str) and b["text"])
+    return role, text.strip()
+
+
+def read_codex_exchanges(path, extra_roots=(), expected_id=None):
+    """Return one string per exchange from a Codex rollout JSONL file.
+
+    Streams line by line. The first record must be a session_meta with
+    payload.id (and equal to expected_id when given). Raises FormatDrift,
+    IdMismatch or TranscriptTooLarge; all carry a closed reason string.
+    """
+    pairs = []
+    scanned = 0
+    total = 0
+    invalid = 0
+    seen_meta = False
+    with open_authorized_transcript(path, extra_roots=extra_roots) as fh:
+        while True:
+            limit = CODEX_MAX_LINE_BYTES
+            line = fh.readline(limit + 1)
+            if not line:
+                break
+            scanned += len(line.encode("utf-8", "replace"))
+            if scanned > CODEX_MAX_BYTES:
+                raise TranscriptTooLarge("%d bytes scanned" % scanned)
+            if len(line) > limit and not line.endswith("\n"):
+                # Over-long line: drain it without keeping it, then skip.
+                while True:
+                    rest = fh.readline(limit)
+                    if not rest:
+                        break
+                    scanned += len(rest.encode("utf-8", "replace"))
+                    if scanned > CODEX_MAX_BYTES:
+                        raise TranscriptTooLarge("%d bytes scanned" % scanned)
+                    if rest.endswith("\n"):
+                        break
+                if not seen_meta:
+                    raise FormatDrift("format_drift", "no session_meta first")
+                continue
+            if not line.endswith("\n"):
+                break  # partial final line is ignored
+            line = line.strip()
+            if not line:
+                continue
+            total += 1
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                rec = None
+                invalid += 1
+            if not seen_meta:
+                payload = rec.get("payload") if isinstance(rec, dict) else None
+                if (not isinstance(rec, dict) or rec.get("type") != "session_meta"
+                        or not isinstance(payload, dict)
+                        or not isinstance(payload.get("id"), str)
+                        or not payload["id"]):
+                    raise FormatDrift("format_drift", "no session_meta first")
+                if expected_id is not None and payload["id"] != expected_id:
+                    raise IdMismatch("session_meta id differs from lookup id")
+                seen_meta = True
+                continue
+            if not isinstance(rec, dict) or rec.get("type") != "response_item":
+                continue
+            payload = rec.get("payload")
+            if not isinstance(payload, dict):
+                continue
+            role, text = _codex_texts(payload)
+            if not text:
+                continue
+            if role == "user":
+                if text.startswith(_CODEX_INJECTED_PREFIXES):
+                    continue
+                pairs.append([text, []])
+            elif pairs:
+                pairs[-1][1].append(text)
+            else:
+                pairs.append(["", [text]])
+    if not seen_meta:
+        raise FormatDrift("format_drift", "no session_meta first")
+    if total > _CODEX_DRIFT_MIN_LINES and invalid / total > _CODEX_DRIFT_RATIO:
+        raise FormatDrift("format_drift", "mostly invalid JSON")
+    return _format_exchanges(pairs)
+
+
 @dataclass(frozen=True)
 class TranscriptSurface:
     """The one description of a tool surface (SH-108609).
@@ -470,6 +598,8 @@ class TranscriptSurface:
     root: directory scanned by backfill (None until a reader exists).
     glob: pattern under root for transcript files.
     allowed_root: root authorized for reads when it differs from root.
+    id_glob: pattern under root containing '{id}' that names exactly one
+        transcript for an external session id (None: no exact lookup).
     reader: callable(path, extra_roots=()) -> list of exchange strings.
     trigger: how text arrives: 'hook' or 'backfill'.
     stem_of: callable(path) -> the id a transcript file is named by.
@@ -482,6 +612,7 @@ class TranscriptSurface:
     trigger: str
     stem_of: object = _jsonl_stem
     allowed_root: object = None
+    id_glob: object = None
 
 
 # Cowork sessions keep a Claude Code format transcript on the host
@@ -497,7 +628,9 @@ SURFACES = MappingProxyType({
         "*/*/local_*/.claude/projects/*/*.jsonl",
         read_claude_code_exchanges, "hook"),
     "codex": TranscriptSurface(
-        "codex", "CODEX_THREAD_ID", None, None, None, "hook"),
+        "codex", "CODEX_THREAD_ID", "~/.codex/sessions",
+        "*/*/*/rollout-*.jsonl", read_codex_exchanges, "hook",
+        stem_of=_codex_stem, id_glob="*/*/*/rollout-*-{id}.jsonl"),
     "cursor": TranscriptSurface(
         "cursor", "CURSOR_CONVERSATION_ID", None, None, None, "hook"),
     "hermes": TranscriptSurface(
@@ -735,12 +868,110 @@ def capture_transcript(conn, session_id, transcript_path, redact, db_dir,
         return {"stored": 0, "reason": "no_reader"}
     if not is_allowed_transcript_path(transcript_path, extra_roots=extra_roots):
         return {"stored": 0, "reason": "path_not_allowed"}
-    exchanges = reader(transcript_path, extra_roots=extra_roots)
+    try:
+        exchanges = reader(transcript_path, extra_roots=extra_roots)
+    except (FormatDrift, SnapshotError) as exc:
+        return {"stored": 0, "reason": exc.reason}
     if not exchanges:
         return {"stored": 0, "reason": "no_text"}
     stored = store_exchanges(conn, session_id, surface, exchanges, redact,
                              source=source)
     return {"stored": stored, "reason": "ok"}
+
+
+REJECT_LOG_NAME = "verbatim_rejects.jsonl"
+REJECT_LOG_MAX_BYTES = 1024 * 1024
+_EXTERNAL_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
+
+
+def write_reject(db_dir, surface, session_id, reason, records_seen=None,
+                 vendor_version=None):
+    """Append one reject line. Metadata only, never conversation text.
+
+    Rotates at 1 MB to <name>.1 (one prior file kept). Every failure is
+    swallowed: a log problem must never affect a save.
+    """
+    try:
+        path = Path(db_dir) / REJECT_LOG_NAME
+        try:
+            if path.stat().st_size >= REJECT_LOG_MAX_BYTES:
+                os.replace(path, str(path) + ".1")
+        except OSError:
+            pass
+        line = json.dumps({
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "surface": surface, "session_id": session_id, "reason": reason,
+            "records_seen": records_seen, "vendor_version": vendor_version,
+        }, sort_keys=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except Exception:
+        pass
+
+
+def capture_for_external(conn, session_id, surface, external_session_id, redact,
+                         db_dir, surfaces=None, budget_s=5.0):
+    """Store a tool's transcript text for a session saved with an external id.
+
+    Finds the transcript by exact id only (TranscriptSurface.id_glob).
+    Returns {"stored": int, "reason": str | None}; reason is None on success.
+    Never raises. Every refusal except 'disabled' writes one reject-log line.
+    """
+    reason = "error"
+    try:
+        if not verbatim_capture_enabled(db_dir):
+            return {"stored": 0, "reason": "disabled"}
+        outcome = _capture_for_external(
+            conn, session_id, surface, external_session_id, redact, db_dir,
+            SURFACES if surfaces is None else surfaces, budget_s)
+        if isinstance(outcome, int):
+            return {"stored": outcome, "reason": None}
+        reason = outcome
+    except (FormatDrift, SnapshotError) as exc:
+        reason = exc.reason
+    except Exception:
+        reason = "error"
+    write_reject(db_dir, surface, session_id, reason)
+    return {"stored": 0, "reason": reason}
+
+
+def _capture_for_external(conn, session_id, surface, external_session_id,
+                          redact, db_dir, surfaces, budget_s):
+    """Return the stored count (int) or a reason string."""
+    import glob as _glob
+    deadline = time.monotonic() + budget_s
+    if (not isinstance(external_session_id, str)
+            or not _EXTERNAL_ID_RE.fullmatch(external_session_id)):
+        return "bad_id"
+    entry = surfaces.get(surface)
+    if (entry is None or entry.reader is None or not entry.id_glob
+            or entry.root is None or "{id}" not in entry.id_glob):
+        return "no_reader"
+    root = os.path.expanduser(entry.root)
+    pattern = os.path.join(root, entry.id_glob.replace("{id}", external_session_id))
+    matches = sorted(set(_glob.glob(pattern)))
+    if not matches:
+        return "not_found"
+    if len(matches) > 1:
+        return "ambiguous_id"
+    path = matches[0]
+    try:
+        _transcript_target(path, extra_roots=(root,))
+        if hasattr(os, "geteuid") and os.stat(path).st_uid != os.geteuid():
+            return "path_not_allowed"
+    except (OSError, RuntimeError, ValueError):
+        return "path_not_allowed"
+    if "expected_id" in inspect.signature(entry.reader).parameters:
+        exchanges = entry.reader(path, extra_roots=(root,),
+                                 expected_id=external_session_id)
+    else:
+        exchanges = entry.reader(path, extra_roots=(root,))
+    if time.monotonic() > deadline:
+        return "timeout"
+    if not exchanges:
+        return "no_text"
+    return store_exchanges(conn, session_id, surface, exchanges, redact,
+                           source="save")
 
 
 _SNIPPET_MATCH_START = "\x01"

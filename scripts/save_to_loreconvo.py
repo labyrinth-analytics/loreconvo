@@ -314,6 +314,14 @@ def save_session(args):
                 db.record_session_source(
                     saved_id, _surface,
                     external_session_id=_external_id, id_source=_id_source)
+                with db._write_context() as _conn:
+                    _res = _verbatim.capture_for_external(
+                        _conn, saved_id, _surface, _external_id,
+                        _storage.redact_text, Path(db_path).parent)
+                if _res["reason"] is None:
+                    sys.stderr.write(f"verbatim: stored {_res['stored']}\n")
+                else:
+                    sys.stderr.write(f"verbatim: skipped ({_res['reason']})\n")
         except Exception as exc:
             sys.stderr.write(f"Could not record session source: {exc}\n")
     finally:
