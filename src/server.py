@@ -34,6 +34,7 @@ except ModuleNotFoundError as _exc:
 from pydantic import BaseModel, ConfigDict, Field
 from core.models import Session
 from core.secret_redaction import redact_secrets
+from core import verbatim
 from core.verbatim import EXTERNAL_SURFACES, MAX_EXTERNAL_ID_CHARS
 from core.database import (
     SessionDatabase, SessionLimitReachedError,
@@ -150,6 +151,32 @@ def _get_db() -> SessionDatabase:
     return _db
 
 
+_STATIC_SURFACE_TEXT = "use external_surface; see the enum error for valid values"
+
+
+def _surface_doc_text() -> str:
+    """save_session surface text computed from the verbatim registry (SH-108609).
+
+    Falls back to a static sentence so a registry bug cannot stop the import.
+    """
+    try:
+        return verbatim.describe_surfaces()
+    except Exception:
+        return _STATIC_SURFACE_TEXT
+
+
+def _id_env_tool_names() -> str:
+    """Capitalised names of surfaces with an id env var, e.g. 'Codex/Cursor/Hermes'."""
+    try:
+        return "/".join(s.name.capitalize()
+                        for s in verbatim.SURFACES.values() if s.id_env_var)
+    except Exception:
+        return "other tools"
+
+
+_SURFACE_DOC = _surface_doc_text()
+_ID_ENV_TOOLS = _id_env_tool_names()
+
 mcp = FastMCP(
     "loreconvo",
     instructions=(
@@ -159,7 +186,8 @@ mcp = FastMCP(
         "Use get_recent_sessions to see what was done recently. "
         "Use vault_suggest to get proactive recommendations on what to revisit. "
         "Use loreconvo_onboard to set up your workspace on first install. "
-        "Fields: surface identifies the platform (code/chat/cowork; for Codex/Cursor/Hermes use surface='code' with external_surface), "
+        "Fields: surface identifies the platform (code/chat/cowork; for " + _ID_ENV_TOOLS
+        + " use surface='code' with external_surface), "
         "project is a snake_case workspace identifier, "
         "tags use conventions status:*, priority:*, agent:* (see your setup doc), "
         "skills_used lists skill names invoked (not tool names). "
@@ -220,7 +248,14 @@ def _normalize_tags(tags: list[str] | None) -> list[str]:
     return result
 
 
+def _fill_surface_doc(fn):
+    """Fill the {surface_doc} placeholder in fn.__doc__ before mcp.tool reads it (SH-108609)."""
+    fn.__doc__ = fn.__doc__.replace("{surface_doc}", _SURFACE_DOC)
+    return fn
+
+
 @mcp.tool(title="Save Session")
+@_fill_surface_doc
 def save_session(
     title: str,
     surface: str,
@@ -291,11 +326,9 @@ def save_session(
             session_id and lore_session_id are provided, they must match.
         external_session_id: The calling tool's own id for this conversation,
             if it exposes one. Lets LoreConvo find the conversation's
-            transcript later. Read it from your environment when present:
-            CODEX_THREAD_ID (Codex), CURSOR_CONVERSATION_ID (Cursor),
-            HERMES_SESSION_ID (Hermes). Omit it if none is set.
-        external_surface: Which tool that id belongs to: 'antigravity', 'codex',
-            'cursor', 'hermes', 'claude_code' or 'cowork'. Optional; identifies the
+            transcript later. {surface_doc}
+        external_surface: Which tool that id belongs to (one of the valid values
+            listed under external_session_id). Optional; identifies the
             vendor when saving sessions from external tools even without
             an external_session_id.
     """
