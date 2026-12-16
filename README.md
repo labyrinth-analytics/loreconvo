@@ -343,7 +343,7 @@ Check your current tier and usage with `get_tier`. Activate a Pro license with
 **Free - 50 sessions**
 - Full feature set: auto-load, full-text search, tagging, session linking, export and import
 - Local SQLite storage -- your data, your machine, no cloud account required
-- One-click install via the Anthropic Marketplace
+- Install from the Labyrinth Analytics plugin marketplace (see INSTALL.md)
 
 **Pro - $8/month**
 - Unlimited sessions
