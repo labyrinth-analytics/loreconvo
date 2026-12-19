@@ -245,7 +245,9 @@ def decision_statuses_for(conn, sessions) -> dict:
                     [(e, item_end(r["status"], r["closed_at"], r["valid_until"])) for e, r in rows],
                     s.start_date)
                 if epoch is None:
-                    epoch = rows[-1][0]
+                    # Session postdates every closed epoch and is not yet mirrored:
+                    # absent from `out`, so the decision is shown (fail-open).
+                    continue
                 out[(s.id, text)] = dict(next(r for e, r in rows if e == epoch))
     except (sqlite3.Error, ValueError) as exc:
         raise StatusLookupError(str(exc)) from exc
