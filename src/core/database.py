@@ -1096,6 +1096,9 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         superseded_by IS NOT NULL (SQLite cannot alter the status CHECK). The
         triggers enforce link integrity in the database; cycle freedom is
         checked by memory_validity.validate_supersede inside BEGIN IMMEDIATE.
+        SQLite ADD COLUMN cannot add a cross-column CHECK, so the ordering
+        invariant valid_from <= valid_until is enforced by
+        memory_validity.validate_validity_window plus the validity_order triggers.
         """
         if not self._memory_items_available:
             return
@@ -1106,6 +1109,20 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         self.conn.executescript("""
             CREATE INDEX IF NOT EXISTS idx_memory_items_superseded_by
                 ON memory_items(superseded_by) WHERE superseded_by IS NOT NULL;
+            CREATE TRIGGER IF NOT EXISTS memory_items_validity_order_insert_guard
+                BEFORE INSERT ON memory_items
+                WHEN NEW.valid_from IS NOT NULL AND NEW.valid_until IS NOT NULL
+                    AND julianday(NEW.valid_from) > julianday(NEW.valid_until)
+            BEGIN
+                SELECT RAISE(ABORT, 'invalid_validity_window');
+            END;
+            CREATE TRIGGER IF NOT EXISTS memory_items_validity_order_update_guard
+                BEFORE UPDATE OF valid_from, valid_until ON memory_items
+                WHEN NEW.valid_from IS NOT NULL AND NEW.valid_until IS NOT NULL
+                    AND julianday(NEW.valid_from) > julianday(NEW.valid_until)
+            BEGIN
+                SELECT RAISE(ABORT, 'invalid_validity_window');
+            END;
             CREATE TRIGGER IF NOT EXISTS memory_items_supersede_guard
                 BEFORE UPDATE OF superseded_by ON memory_items
                 WHEN NEW.superseded_by IS NOT NULL
