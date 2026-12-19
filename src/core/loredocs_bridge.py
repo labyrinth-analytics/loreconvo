@@ -487,6 +487,77 @@ def link_session_to_doc(
 
 
 # ---------------------------------------------------------------------------
+# Tool payloads -- shared by the MCP tools and the fallback script (SH-108896)
+# ---------------------------------------------------------------------------
+# ``discover`` lets a caller supply its own discovery function (the MCP server
+# passes its module-level name so tests can patch it); default is this module's.
+
+def docs_for_session_payload(
+    session_id: str, limit: int, is_pro: bool, *, discover=None
+) -> Dict[str, Any]:
+    """Body of the MCP get_docs_for_session tool, after session-id resolution."""
+    discover = discover or discover_loredocs_db
+    try:
+        ld_db = discover()
+    except LoreDocsAccessError as exc:
+        return {
+            "schema_version": 0,
+            "cross_product_available": False,
+            "reason": f"LoreDocs installed but unreachable: {exc}",
+            "links": [],
+        }
+    if ld_db is None:
+        return {
+            "schema_version": 0,
+            "cross_product_available": False,
+            "reason": "LoreDocs not installed",
+            "links": [],
+        }
+
+    try:
+        return get_cross_product_links(
+            ld_db,
+            source_product="loreconvo",
+            source_id=session_id,
+            current_embedding_model=CROSS_LINK_EMBEDDING_MODEL,
+            limit=limit,
+            is_pro=is_pro,
+        )
+    except LoreDocsSchemaError as exc:
+        return {
+            "schema_version": 0,
+            "cross_product_available": False,
+            "reason": f"LoreDocs schema too old: {exc}",
+            "links": [],
+        }
+
+
+def session_link_doc_payload(
+    session_id: str, doc_id: str, vault_id: str, is_pro: bool, *, discover=None
+) -> Dict[str, Any]:
+    """Body of the MCP session_link_doc tool, after session-id resolution."""
+    discover = discover or discover_loredocs_db
+    try:
+        ld_db = discover()
+    except LoreDocsAccessError as exc:
+        return {"ok": False, "reason": f"LoreDocs installed but unreachable: {exc}"}
+    if ld_db is None:
+        return {"ok": False, "reason": "LoreDocs not installed"}
+
+    try:
+        return link_session_to_doc(
+            ld_db,
+            session_id=session_id,
+            doc_id=doc_id,
+            vault_id=vault_id,
+            link_type="manual",
+            is_pro=is_pro,
+        )
+    except LoreDocsSchemaError as exc:
+        return {"ok": False, "reason": f"LoreDocs schema too old: {exc}"}
+
+
+# ---------------------------------------------------------------------------
 # Lance DB path discovery -- mirrors loredocs.semantic_search.get_lance_db_path
 # ---------------------------------------------------------------------------
 

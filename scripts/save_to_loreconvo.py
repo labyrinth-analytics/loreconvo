@@ -1100,6 +1100,147 @@ def _parse_json_arg(raw, expected_type, flag_name):
     return parsed
 
 
+def _print_session_payload(payload):
+    """Print an update/delete payload as JSON; exit 1 when it is an error."""
+    print(json.dumps(payload, indent=2))
+    if payload.get("status") == "error":
+        sys.exit(1)
+
+
+def cmd_update_session(args):
+    """Update fields of an existing session in place (update_session).
+
+    Only fields the user supplied are passed; never creates a session row.
+    """
+    fields = {
+        "title": args.title,
+        "summary": args.summary,
+        "project": args.project,
+        "surface": args.surface,
+        "tags": _parse_json_arg(args.tags, list, "--tags"),
+        "decisions": _parse_json_arg(args.decisions, list, "--decisions"),
+        "artifacts": _parse_json_arg(args.artifacts, list, "--artifacts"),
+        "open_questions": _parse_json_arg(args.open_questions, list, "--open-questions"),
+    }
+    db = _session_database(args)
+    try:
+        payload = db.update_session_payload(
+            args.update_session,
+            **{k: v for k, v in fields.items() if v is not None},
+        )
+    finally:
+        db.close()
+    _print_session_payload(payload)
+
+
+def cmd_delete_session(args):
+    """Delete a session (delete_session); refuses without --confirm."""
+    db = _session_database(args)
+    try:
+        payload = db.delete_session_payload(
+            args.delete_session, confirm=bool(getattr(args, "confirm", False)))
+    finally:
+        db.close()
+    _print_session_payload(payload)
+
+
+def _session_database_core():
+    """Make loreconvo.core importable (installed package or synthesized)."""
+    try:
+        _bootstrap.resolve_session_core(Path(__file__), clear_breadcrumb=False)
+    except _bootstrap.BootstrapError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _loredocs_bridge():
+    """Resolve the shared session core, then return loreconvo's loredocs_bridge."""
+    _session_database_core()
+    import importlib
+    return importlib.import_module("loreconvo.core.loredocs_bridge")
+
+
+def _print_doclink_payload(payload):
+    """Print a cross-link payload as JSON; exit 1 when it reports failure."""
+    print(json.dumps(payload, indent=2))
+    if payload.get("ok") is False or payload.get("cross_product_available") is False:
+        sys.exit(1)
+
+
+def cmd_session_link_doc(args):
+    """Manually link a session to a LoreDocs doc (session_link_doc)."""
+    bridge = _loredocs_bridge()
+    db = _session_database(args)
+    try:
+        is_pro = db.config.is_pro
+    finally:
+        db.close()
+    payload = bridge.session_link_doc_payload(
+        args.session_link_doc, args.doc_id, args.vault_id, is_pro)
+    _print_doclink_payload(payload)
+
+
+def cmd_docs_for_session(args):
+    """List LoreDocs docs linked to a session (get_docs_for_session)."""
+    bridge = _loredocs_bridge()
+    db = _session_database(args)
+    try:
+        is_pro = db.config.is_pro
+    finally:
+        db.close()
+    payload = bridge.docs_for_session_payload(
+        args.docs_for_session, args.limit, is_pro)
+    _print_doclink_payload(payload)
+
+
+def _correcting_dream_module():
+    """Return loreconvo.core.correcting_dream after the core is resolved."""
+    _session_database_core()
+    import importlib
+    return importlib.import_module("loreconvo.core.correcting_dream")
+
+
+def _print_dream_result(result):
+    """Print a correcting-dream dict as JSON; exit 1 when ok is false."""
+    print(json.dumps(result, indent=2))
+    if not result.get("ok", False):
+        sys.exit(1)
+
+
+def cmd_run_correcting_dream(args):
+    """Run the correcting dream pass (run_correcting_dream); dry run unless --execute."""
+    cd = _correcting_dream_module()
+    db = _session_database(args)
+    try:
+        result = cd.run(db, args.project, args.max_items, not args.execute)
+    finally:
+        db.close()
+    _print_dream_result(result)
+
+
+def cmd_list_dream_proposals(args):
+    """List pending correcting-dream proposals (list_dream_proposals)."""
+    cd = _correcting_dream_module()
+    db = _session_database(args)
+    try:
+        result = cd.list_proposals(db, args.project, args.include_stale)
+    finally:
+        db.close()
+    _print_dream_result(result)
+
+
+def cmd_resolve_dream_proposal(args):
+    """Apply or dismiss one proposal (resolve_dream_proposal)."""
+    cd = _correcting_dream_module()
+    db = _session_database(args)
+    try:
+        result = cd.resolve(db, args.project, args.resolve_dream_proposal,
+                            args.decision)
+    finally:
+        db.close()
+    _print_dream_result(result)
+
+
 def _print_memory_item_result(result):
     """Print a memory-item op's dict result, hard-failing on ok=False."""
     if not result.get("ok", False):
@@ -1459,6 +1600,53 @@ def main():
                         default=None,
                         help="With --get-anti-patterns: optional topic filter")
 
+    # Session update/delete (SH-108896)
+    parser.add_argument("--update-session", type=str, dest="update_session",
+                        metavar="SESSION_ID",
+                        help="Update an existing session in place (update_session); "
+                             "pass only the fields to change: --title --summary "
+                             "--project --surface --tags --decisions --artifacts "
+                             "--open-questions")
+    parser.add_argument("--delete-session", type=str, dest="delete_session",
+                        metavar="SESSION_ID",
+                        help="Delete a session (delete_session); requires --confirm")
+    parser.add_argument("--confirm", action="store_true",
+                        help="With --delete-session: required to proceed")
+
+    # LoreDocs cross-linking + correcting dream (SH-108896)
+    parser.add_argument("--session-link-doc", type=str, dest="session_link_doc",
+                        metavar="SESSION_ID",
+                        help="Manually link a session to a LoreDocs doc "
+                             "(session_link_doc); requires --doc-id and --vault-id")
+    parser.add_argument("--doc-id", type=str, dest="doc_id",
+                        help="With --session-link-doc: LoreDocs document ID")
+    parser.add_argument("--vault-id", type=str, dest="vault_id",
+                        help="With --session-link-doc: LoreDocs vault ID")
+    parser.add_argument("--docs-for-session", type=str, dest="docs_for_session",
+                        metavar="SESSION_ID",
+                        help="List LoreDocs docs linked to a session "
+                             "(get_docs_for_session); uses --limit")
+    parser.add_argument("--run-correcting-dream", action="store_true",
+                        dest="run_correcting_dream",
+                        help="Run the correcting dream pass (run_correcting_dream); "
+                             "requires --project; dry run unless --execute")
+    parser.add_argument("--max-items", type=int, dest="max_items", default=5,
+                        help="With --run-correcting-dream: max items to examine (default: 5)")
+    parser.add_argument("--execute", action="store_true",
+                        help="With --run-correcting-dream: store proposals (not a dry run)")
+    parser.add_argument("--list-dream-proposals", action="store_true",
+                        dest="list_dream_proposals",
+                        help="List pending correcting-dream proposals "
+                             "(list_dream_proposals); requires --project")
+    parser.add_argument("--include-stale", action="store_true", dest="include_stale",
+                        help="With --list-dream-proposals: include stale proposals")
+    parser.add_argument("--resolve-dream-proposal", type=str,
+                        dest="resolve_dream_proposal", metavar="PROPOSAL_ID",
+                        help="Apply or dismiss a proposal (resolve_dream_proposal); "
+                             "requires --project and --decision")
+    parser.add_argument("--decision", type=str, choices=["apply", "dismiss"],
+                        help="With --resolve-dream-proposal: apply or dismiss")
+
     # Save args
     parser.add_argument("--title", type=str, help="Session title")
     parser.add_argument("--surface", type=str,
@@ -1568,6 +1756,28 @@ def main():
         cmd_untag_anti_pattern(args)
     elif args.get_anti_patterns:
         cmd_get_anti_patterns(args)
+    elif args.update_session:
+        cmd_update_session(args)
+    elif args.delete_session:
+        cmd_delete_session(args)
+    elif args.session_link_doc:
+        if not args.doc_id or not args.vault_id:
+            parser.error("--session-link-doc requires --doc-id and --vault-id")
+        cmd_session_link_doc(args)
+    elif args.docs_for_session:
+        cmd_docs_for_session(args)
+    elif args.run_correcting_dream:
+        if not args.project:
+            parser.error("--run-correcting-dream requires --project")
+        cmd_run_correcting_dream(args)
+    elif args.list_dream_proposals:
+        if not args.project:
+            parser.error("--list-dream-proposals requires --project")
+        cmd_list_dream_proposals(args)
+    elif args.resolve_dream_proposal:
+        if not args.project or not args.decision:
+            parser.error("--resolve-dream-proposal requires --project and --decision")
+        cmd_resolve_dream_proposal(args)
     elif args.read_id:
         read_session_by_id(args)
     elif args.search:

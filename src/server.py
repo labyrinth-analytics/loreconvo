@@ -39,14 +39,12 @@ from core.verbatim import EXTERNAL_SURFACES, MAX_EXTERNAL_ID_CHARS
 from core.database import (
     SessionDatabase, SessionLimitReachedError,
     _pinning_enabled, parse_session_id, truncate_session_fields, normalize_project_name,
+    _normalize_tags,
 )
 from core.loredocs_bridge import (
-    CROSS_LINK_EMBEDDING_MODEL,
-    LoreDocsAccessError,
-    LoreDocsSchemaError,
     discover_loredocs_db,
-    get_cross_product_links,
-    link_session_to_doc,
+    docs_for_session_payload,
+    session_link_doc_payload,
 )
 from core.config import (
     Config,
@@ -226,26 +224,6 @@ def _compress_summary(raw_summary: str) -> str:
         else:
             logger.debug("summary compression skipped: %s", type(exc).__name__)
         return raw_summary
-
-
-def _normalize_tags(tags: list[str] | None) -> list[str]:
-    if not tags:
-        return []
-    result: list[str] = []
-    seen: set[str] = set()
-    for tag in tags:
-        if isinstance(tag, str) and ',' in tag:
-            parts = [t.strip() for t in tag.split(',') if t.strip()]
-            for part in parts:
-                if part not in seen:
-                    result.append(part)
-                    seen.add(part)
-        else:
-            tag_str = str(tag).strip() if tag else ''
-            if tag_str and tag_str not in seen:
-                result.append(tag_str)
-                seen.add(tag_str)
-    return result
 
 
 def _fill_surface_doc(fn):
@@ -489,41 +467,11 @@ def delete_session(
         {"status": "deleted", "session_id": "..."} on success
         {"status": "error", "error": "message"} on failure
     """
-    if not confirm:
-        return {
-            "status": "error",
-            "error": "Deletion requires confirmation. Set confirm=True to proceed."
-        }
-
-    session_id = resolve_session_id(session_id, lore_session_id, required=True)
-
-    # Check if session exists and its pinning status
-    existing = _get_db().get_session(session_id)
-    if not existing:
-        return {
-            "status": "error",
-            "error": f"Session '{session_id}' not found."
-        }
-
-    if existing.keep_forever:
-        return {
-            "status": "error",
-            "error": f"Session '{session_id}' is pinned and cannot be deleted. "
-                     "Unpin it first with pin_session(keep_forever=False)."
-        }
-
-    # Perform deletion (deletes SQLite row and Lance index entry via _lance_delete_safe)
-    success = _get_db().delete_session(session_id)
-    if success:
-        return {
-            "status": "deleted",
-            "session_id": session_id
-        }
-    else:
-        return {
-            "status": "error",
-            "error": "Failed to delete session (internal error)."
-        }
+    # The confirm refusal precedes id resolution (unchanged MCP behavior); the
+    # payload method re-checks it, so the refusal text has one definition.
+    if confirm:
+        session_id = resolve_session_id(session_id, lore_session_id, required=True)
+    return _get_db().delete_session_payload(session_id, confirm=confirm)
 
 
 @mcp.tool(title="Update Session")
@@ -567,61 +515,12 @@ def update_session(
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=True)
 
-    if surface is not None and surface not in ALLOWED_SURFACES:
-        return {
-            "status": "error",
-            "error": f"Invalid surface '{surface}'. Must be one of: {', '.join(ALLOWED_SURFACES)}"
-        }
-
-    # Verify the session exists before attempting the update.
-    existing = _get_db().get_session(session_id)
-    if not existing:
-        return {
-            "status": "error",
-            "error": f"Session '{session_id}' not found."
-        }
-
-    # Build kwargs dict, only including fields that were explicitly provided.
-    update_kwargs: dict = {}
-    if title is not None:
-        update_kwargs["title"] = title
-    if summary is not None:
-        update_kwargs["summary"] = summary
-    if surface is not None:
-        update_kwargs["surface"] = surface
-    if project is not None:
-        update_kwargs["project"] = project
-    if tags is not None:
-        update_kwargs["tags"] = _normalize_tags(tags)
-    if decisions is not None:
-        update_kwargs["decisions"] = decisions
-    if artifacts is not None:
-        update_kwargs["artifacts"] = artifacts
-    if open_questions is not None:
-        update_kwargs["open_questions"] = open_questions
-    if reasoning_notes is not None:
-        update_kwargs["reasoning_notes"] = reasoning_notes
-
-    if not update_kwargs:
-        return {
-            "status": "error",
-            "error": "No fields provided to update. Pass at least one of: "
-                     "title, summary, surface, project, tags, decisions, "
-                     "artifacts, open_questions, reasoning_notes."
-        }
-
-    updated = _get_db().update_session(session_id, **update_kwargs)
-    if updated:
-        return {
-            "status": "updated",
-            "session_id": session_id,
-            "title": updated.title,
-        }
-    else:
-        return {
-            "status": "error",
-            "error": "Failed to update session (internal error)."
-        }
+    return _get_db().update_session_payload(
+        session_id,
+        title=title, summary=summary, surface=surface, project=project,
+        tags=tags, decisions=decisions, artifacts=artifacts,
+        open_questions=open_questions, reasoning_notes=reasoning_notes,
+    )
 
 
 @mcp.tool(title="Get Recent Sessions")
@@ -2055,39 +1954,10 @@ def get_docs_for_session(session_id: str | None = None, limit: int = 5, lore_ses
         reason                  -- set when cross_product_available is False
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=True)
-    try:
-        ld_db = discover_loredocs_db()
-    except LoreDocsAccessError as exc:
-        return {
-            "schema_version": 0,
-            "cross_product_available": False,
-            "reason": f"LoreDocs installed but unreachable: {exc}",
-            "links": [],
-        }
-    if ld_db is None:
-        return {
-            "schema_version": 0,
-            "cross_product_available": False,
-            "reason": "LoreDocs not installed",
-            "links": [],
-        }
-
-    try:
-        return get_cross_product_links(
-            ld_db,
-            source_product="loreconvo",
-            source_id=session_id,
-            current_embedding_model=CROSS_LINK_EMBEDDING_MODEL,
-            limit=limit,
-            is_pro=_get_db().config.is_pro,
-        )
-    except LoreDocsSchemaError as exc:
-        return {
-            "schema_version": 0,
-            "cross_product_available": False,
-            "reason": f"LoreDocs schema too old: {exc}",
-            "links": [],
-        }
+    return docs_for_session_payload(
+        session_id, limit, _get_db().config.is_pro,
+        discover=discover_loredocs_db,
+    )
 
 
 @mcp.tool(title="Link Session to Doc")
@@ -2115,24 +1985,10 @@ def session_link_doc(*, session_id: str | None = None, doc_id: str, vault_id: st
                    | "document not found"
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=True)
-    try:
-        ld_db = discover_loredocs_db()
-    except LoreDocsAccessError as exc:
-        return {"ok": False, "reason": f"LoreDocs installed but unreachable: {exc}"}
-    if ld_db is None:
-        return {"ok": False, "reason": "LoreDocs not installed"}
-
-    try:
-        return link_session_to_doc(
-            ld_db,
-            session_id=session_id,
-            doc_id=doc_id,
-            vault_id=vault_id,
-            link_type="manual",
-            is_pro=_get_db().config.is_pro,
-        )
-    except LoreDocsSchemaError as exc:
-        return {"ok": False, "reason": f"LoreDocs schema too old: {exc}"}
+    return session_link_doc_payload(
+        session_id, doc_id, vault_id, _get_db().config.is_pro,
+        discover=discover_loredocs_db,
+    )
 
 
 @mcp.tool(title="Get Server Info")

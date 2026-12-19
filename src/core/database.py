@@ -35,6 +35,7 @@ from . import memory_validity
 from . import correcting_dream
 from . import verbatim as _verbatim
 from .storage_core import (
+    ALLOWED_SURFACES,
     SCHEMA_REVISION,
     SCHEMA_SQL,
     DREAMING_SCHEMA_SQL,
@@ -93,6 +94,28 @@ from .loredocs_bridge import (
 from .loredocs_bridge import _connect_readwrite, _verify_schema
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_tags(tags: Optional[List[str]]) -> List[str]:
+    """Split comma-joined tags, strip, and de-duplicate (one definition; the
+    MCP server and the fallback script both reach it via SessionDatabase)."""
+    if not tags:
+        return []
+    result: List[str] = []
+    seen: set = set()
+    for tag in tags:
+        if isinstance(tag, str) and ',' in tag:
+            parts = [t.strip() for t in tag.split(',') if t.strip()]
+            for part in parts:
+                if part not in seen:
+                    result.append(part)
+                    seen.add(part)
+        else:
+            tag_str = str(tag).strip() if tag else ''
+            if tag_str and tag_str not in seen:
+                result.append(tag_str)
+                seen.add(tag_str)
+    return result
 
 
 def normalize_expiry_timestamp(value: str) -> str:
@@ -4187,6 +4210,108 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         self.conn.commit()
         self._lance_delete_safe([session_id])
         return True
+
+    def delete_session_payload(self, session_id: str, confirm: bool = False) -> dict:
+        """Validated delete returning the MCP delete_session result dict.
+
+        Shared by the MCP tool and the fallback script (one derivation).
+        """
+        if not confirm:
+            return {
+                "status": "error",
+                "error": "Deletion requires confirmation. Set confirm=True to proceed."
+            }
+
+        existing = self.get_session(session_id)
+        if not existing:
+            return {
+                "status": "error",
+                "error": f"Session '{session_id}' not found."
+            }
+
+        if existing.keep_forever:
+            return {
+                "status": "error",
+                "error": f"Session '{session_id}' is pinned and cannot be deleted. "
+                         "Unpin it first with pin_session(keep_forever=False)."
+            }
+
+        if self.delete_session(session_id):
+            return {"status": "deleted", "session_id": session_id}
+        return {
+            "status": "error",
+            "error": "Failed to delete session (internal error)."
+        }
+
+    def update_session_payload(
+        self,
+        session_id: str,
+        *,
+        title: Optional[str] = None,
+        summary: Optional[str] = None,
+        surface: Optional[str] = None,
+        project: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        decisions: Optional[List[str]] = None,
+        artifacts: Optional[List[str]] = None,
+        open_questions: Optional[List[str]] = None,
+        reasoning_notes: Optional[str] = None,
+    ) -> dict:
+        """Validated in-place update returning the MCP update_session result dict.
+
+        Shared by the MCP tool and the fallback script (one derivation).
+        """
+        if surface is not None and surface not in ALLOWED_SURFACES:
+            return {
+                "status": "error",
+                "error": f"Invalid surface '{surface}'. Must be one of: {', '.join(ALLOWED_SURFACES)}"
+            }
+
+        if not self.get_session(session_id):
+            return {
+                "status": "error",
+                "error": f"Session '{session_id}' not found."
+            }
+
+        update_kwargs: dict = {}
+        if title is not None:
+            update_kwargs["title"] = title
+        if summary is not None:
+            update_kwargs["summary"] = summary
+        if surface is not None:
+            update_kwargs["surface"] = surface
+        if project is not None:
+            update_kwargs["project"] = project
+        if tags is not None:
+            update_kwargs["tags"] = _normalize_tags(tags)
+        if decisions is not None:
+            update_kwargs["decisions"] = decisions
+        if artifacts is not None:
+            update_kwargs["artifacts"] = artifacts
+        if open_questions is not None:
+            update_kwargs["open_questions"] = open_questions
+        if reasoning_notes is not None:
+            update_kwargs["reasoning_notes"] = reasoning_notes
+
+        if not update_kwargs:
+            return {
+                "status": "error",
+                "error": "No fields provided to update. Pass at least one of: "
+                         "title, summary, surface, project, tags, decisions, "
+                         "artifacts, open_questions, reasoning_notes."
+            }
+
+        updated = self.update_session(session_id, **update_kwargs)
+        if updated:
+            return {
+                "status": "updated",
+                "session_id": session_id,
+                "title": updated.title,
+            }
+        return {
+            "status": "error",
+            "error": "Failed to update session (internal error)."
+        }
 
     def update_session(
         self,

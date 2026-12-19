@@ -52,6 +52,13 @@ The export/import ops (SH-101928) are second callers of the shared-core
 | `consolidate_memories` | `--consolidate --project P [--surface S]` | DB write; result JSON on stdout. |
 | `save_memory_item` | `--save-memory-item --memory-item-type T --memory-item-title TITLE [--memory-item-body B] [--session-id ID] [--project P] [--memory-item-tags JSON] [--memory-item-metadata JSON] [--memory-item-external-id ID] [--memory-item-artifact-type A]` | DB write; result JSON on stdout. |
 | `transition_memory_item` | `--transition-memory-item --memory-item-id ID --memory-item-transition T [--memory-item-reason R] [--closing-session-id ID]` | DB write; result JSON on stdout. |
+| `update_session` | `--update-session SESSION_ID [--title T] [--summary S] [--project P] [--surface S] [--tags JSON] [--decisions JSON] [--artifacts JSON] [--open-questions JSON]` | DB write in place, never a new row; only supplied fields change; result JSON on stdout, exit 1 on error. Same `SessionDatabase.update_session_payload` as MCP. |
+| `delete_session` | `--delete-session SESSION_ID --confirm` | DB write; refuses without `--confirm` and for pinned sessions; result JSON on stdout, exit 1 on error. Same `SessionDatabase.delete_session_payload` as MCP. |
+| `session_link_doc` | `--session-link-doc SESSION_ID --doc-id D --vault-id V` | Writes a manual link into the LoreDocs DB; result JSON on stdout, exit 1 when `ok` is false (doc/vault missing, LoreDocs absent). Same `loredocs_bridge.session_link_doc_payload` as MCP. |
+| `get_docs_for_session` | `--docs-for-session SESSION_ID [--limit N]` | Read; result JSON on stdout, exit 1 when LoreDocs is absent or unreachable. Same `loredocs_bridge.docs_for_session_payload` as MCP. |
+| `run_correcting_dream` | `--run-correcting-dream --project P [--max-items N] [--execute]` | Dry run by default (no network, no writes); `--execute` stores proposals. Result JSON on stdout, exit 1 on `ok: false`. Same `correcting_dream.run` as MCP. |
+| `list_dream_proposals` | `--list-dream-proposals --project P [--include-stale]` | Read; result JSON on stdout, exit 1 on `ok: false`. Same `correcting_dream.list_proposals` as MCP. |
+| `resolve_dream_proposal` | `--resolve-dream-proposal PROPOSAL_ID --project P --decision apply\|dismiss` | DB write; result JSON on stdout, exit 1 on `ok: false`. Same `correcting_dream.resolve` as MCP. |
 | `update_memory_item` | `--update-memory-item --memory-item-id ID [--memory-item-title T] [--memory-item-body B] [--memory-item-tags JSON] [--memory-item-metadata JSON] [--new-project P --allow-project-change]` | DB write; result JSON on stdout. |
 
 ## Guaranteed invariants
