@@ -225,7 +225,9 @@ def resolve_storage_core(origin, clear_breadcrumb=True):
                                    "question_statuses", "question_keys_for",
                                    "filter_open_questions",
                                    # SH-107153 surface vocabulary (migrate_surfaces)
-                                   "ALLOWED_SURFACES")
+                                   "ALLOWED_SURFACES",
+                                   # SH-108245 shared explicit-save predicate
+                                   "has_explicit_save_signature")
                 missing = [attr for attr in _required_attrs
                            if not hasattr(storage_core, attr)]
                 if missing:

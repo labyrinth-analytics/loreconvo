@@ -854,6 +854,26 @@ _MAX_DIRECT_SUMMARY_LENGTH = 15000        # direct save_session path
 _MAX_DIRECT_LIST_ITEM_LENGTH = 2000       # direct save_session path
 
 
+def has_explicit_save_signature(tags_json: str | None) -> bool:
+    """True if the stored tags indicate an explicit agent_session_end.py save.
+
+    Explicit saves always carry role:<team> (agent_session_end.py adds it from
+    AGENT_SESSION_ROLE). auto_save's own tags -- ['auto-captured'] plus optional
+    agent:/run: copied from the launcher environment -- never include a role:
+    tag, so role: is the reliable discriminator between a rich explicit save
+    and a shallow hook parse (SH-100589).
+    """
+    if not tags_json:
+        return False
+    try:
+        tags = json.loads(tags_json)
+    except Exception:
+        return False
+    if not isinstance(tags, list):
+        return False
+    return any(str(t).startswith("role:") for t in tags)
+
+
 def _truncate_if_needed(value, max_length, field_name):
     """Truncate value to max_length chars, adding a [TRUNCATED] marker.
 
