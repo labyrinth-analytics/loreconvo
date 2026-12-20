@@ -35,6 +35,7 @@ from . import memory_validity
 from . import correcting_dream
 from . import verbatim as _verbatim
 from .storage_core import (
+    ALLOWED_SURFACES,
     SCHEMA_REVISION,
     SCHEMA_SQL,
     DREAMING_SCHEMA_SQL,
@@ -93,6 +94,28 @@ from .loredocs_bridge import (
 from .loredocs_bridge import _connect_readwrite, _verify_schema
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_tags(tags: Optional[List[str]]) -> List[str]:
+    """Split comma-joined tags, strip, and de-duplicate (one definition; the
+    MCP server and the fallback script both reach it via SessionDatabase)."""
+    if not tags:
+        return []
+    result: List[str] = []
+    seen: set = set()
+    for tag in tags:
+        if isinstance(tag, str) and ',' in tag:
+            parts = [t.strip() for t in tag.split(',') if t.strip()]
+            for part in parts:
+                if part not in seen:
+                    result.append(part)
+                    seen.add(part)
+        else:
+            tag_str = str(tag).strip() if tag else ''
+            if tag_str and tag_str not in seen:
+                result.append(tag_str)
+                seen.add(tag_str)
+    return result
 
 
 def normalize_expiry_timestamp(value: str) -> str:
@@ -1096,6 +1119,9 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         superseded_by IS NOT NULL (SQLite cannot alter the status CHECK). The
         triggers enforce link integrity in the database; cycle freedom is
         checked by memory_validity.validate_supersede inside BEGIN IMMEDIATE.
+        SQLite ADD COLUMN cannot add a cross-column CHECK, so the ordering
+        invariant valid_from <= valid_until is enforced by
+        memory_validity.validate_validity_window plus the validity_order triggers.
         """
         if not self._memory_items_available:
             return
@@ -1106,6 +1132,20 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         self.conn.executescript("""
             CREATE INDEX IF NOT EXISTS idx_memory_items_superseded_by
                 ON memory_items(superseded_by) WHERE superseded_by IS NOT NULL;
+            CREATE TRIGGER IF NOT EXISTS memory_items_validity_order_insert_guard
+                BEFORE INSERT ON memory_items
+                WHEN NEW.valid_from IS NOT NULL AND NEW.valid_until IS NOT NULL
+                    AND julianday(NEW.valid_from) > julianday(NEW.valid_until)
+            BEGIN
+                SELECT RAISE(ABORT, 'invalid_validity_window');
+            END;
+            CREATE TRIGGER IF NOT EXISTS memory_items_validity_order_update_guard
+                BEFORE UPDATE OF valid_from, valid_until ON memory_items
+                WHEN NEW.valid_from IS NOT NULL AND NEW.valid_until IS NOT NULL
+                    AND julianday(NEW.valid_from) > julianday(NEW.valid_until)
+            BEGIN
+                SELECT RAISE(ABORT, 'invalid_validity_window');
+            END;
             CREATE TRIGGER IF NOT EXISTS memory_items_supersede_guard
                 BEFORE UPDATE OF superseded_by ON memory_items
                 WHEN NEW.superseded_by IS NOT NULL
@@ -2553,13 +2593,11 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
     # Where each surface keeps transcripts, as glob patterns under the root.
     _TRANSCRIPT_ROOTS = {
-        "claude_code": "~/.claude/projects",
-        "cowork": "~/Library/Application Support/Claude/local-agent-mode-sessions",
-    }
+        s.name: s.root for s in _verbatim.SURFACES.values()
+        if s.reader is not None and s.root is not None}
     _TRANSCRIPT_GLOBS = {
-        "claude_code": "*/*.jsonl",
-        "cowork": "*/*/local_*/.claude/projects/*/*.jsonl",
-    }
+        s.name: s.glob for s in _verbatim.SURFACES.values()
+        if s.reader is not None and s.root is not None}
 
     def verbatim_status(self) -> dict:
         row = self.conn.execute(
@@ -2583,11 +2621,21 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         if transcript_roots:
             roots = dict(transcript_roots)
         index = {}
+        ambiguous = set()
         for surface, root in roots.items():
             pattern = os.path.join(os.path.expanduser(root), self._TRANSCRIPT_GLOBS[surface])
-            for path in glob.glob(pattern):
-                stem = os.path.basename(path)[:-len(".jsonl")]
-                index.setdefault((surface, stem), path)
+            stem_of = _verbatim.SURFACES[surface].stem_of
+            for path in sorted(glob.glob(pattern)):
+                stem = stem_of(path)
+                if stem is None:
+                    continue
+                key = (surface, stem)
+                if key in index and index[key] != path:
+                    ambiguous.add(key)
+                    continue
+                index[key] = path
+        for key in ambiguous:
+            del index[key]
         return index
 
     def backfill_verbatim(self, apply: bool = False, transcript_roots=None) -> dict:
@@ -2650,7 +2698,10 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             if path is None:
                 report["no_transcript"] += 1
                 continue
-            exchanges = _verbatim.READERS[surface](path, extra_roots=extra_roots)
+            try:
+                exchanges = _verbatim.READERS[surface](path, extra_roots=extra_roots)
+            except (_verbatim.FormatDrift, _verbatim.SnapshotError):
+                exchanges = []
             if not exchanges:
                 report["no_transcript"] += 1
                 continue
@@ -4159,6 +4210,108 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         self.conn.commit()
         self._lance_delete_safe([session_id])
         return True
+
+    def delete_session_payload(self, session_id: str, confirm: bool = False) -> dict:
+        """Validated delete returning the MCP delete_session result dict.
+
+        Shared by the MCP tool and the fallback script (one derivation).
+        """
+        if not confirm:
+            return {
+                "status": "error",
+                "error": "Deletion requires confirmation. Set confirm=True to proceed."
+            }
+
+        existing = self.get_session(session_id)
+        if not existing:
+            return {
+                "status": "error",
+                "error": f"Session '{session_id}' not found."
+            }
+
+        if existing.keep_forever:
+            return {
+                "status": "error",
+                "error": f"Session '{session_id}' is pinned and cannot be deleted. "
+                         "Unpin it first with pin_session(keep_forever=False)."
+            }
+
+        if self.delete_session(session_id):
+            return {"status": "deleted", "session_id": session_id}
+        return {
+            "status": "error",
+            "error": "Failed to delete session (internal error)."
+        }
+
+    def update_session_payload(
+        self,
+        session_id: str,
+        *,
+        title: Optional[str] = None,
+        summary: Optional[str] = None,
+        surface: Optional[str] = None,
+        project: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        decisions: Optional[List[str]] = None,
+        artifacts: Optional[List[str]] = None,
+        open_questions: Optional[List[str]] = None,
+        reasoning_notes: Optional[str] = None,
+    ) -> dict:
+        """Validated in-place update returning the MCP update_session result dict.
+
+        Shared by the MCP tool and the fallback script (one derivation).
+        """
+        if surface is not None and surface not in ALLOWED_SURFACES:
+            return {
+                "status": "error",
+                "error": f"Invalid surface '{surface}'. Must be one of: {', '.join(ALLOWED_SURFACES)}"
+            }
+
+        if not self.get_session(session_id):
+            return {
+                "status": "error",
+                "error": f"Session '{session_id}' not found."
+            }
+
+        update_kwargs: dict = {}
+        if title is not None:
+            update_kwargs["title"] = title
+        if summary is not None:
+            update_kwargs["summary"] = summary
+        if surface is not None:
+            update_kwargs["surface"] = surface
+        if project is not None:
+            update_kwargs["project"] = project
+        if tags is not None:
+            update_kwargs["tags"] = _normalize_tags(tags)
+        if decisions is not None:
+            update_kwargs["decisions"] = decisions
+        if artifacts is not None:
+            update_kwargs["artifacts"] = artifacts
+        if open_questions is not None:
+            update_kwargs["open_questions"] = open_questions
+        if reasoning_notes is not None:
+            update_kwargs["reasoning_notes"] = reasoning_notes
+
+        if not update_kwargs:
+            return {
+                "status": "error",
+                "error": "No fields provided to update. Pass at least one of: "
+                         "title, summary, surface, project, tags, decisions, "
+                         "artifacts, open_questions, reasoning_notes."
+            }
+
+        updated = self.update_session(session_id, **update_kwargs)
+        if updated:
+            return {
+                "status": "updated",
+                "session_id": session_id,
+                "title": updated.title,
+            }
+        return {
+            "status": "error",
+            "error": "Failed to update session (internal error)."
+        }
 
     def update_session(
         self,

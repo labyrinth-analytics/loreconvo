@@ -70,6 +70,28 @@ def parse_utc(value) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def validate_validity_window(valid_from, valid_until):
+    """Check the ordering invariant valid_from <= valid_until for one memory item.
+
+    THIS is the single writer-side check for the ordering invariant. The DB-level
+    CHECK from proposal SH-107294 is infeasible because SQLite ADD COLUMN cannot add
+    a cross-column CHECK; the triggers in database.py are a backstop only. Every
+    writer of valid_from/valid_until (including the SH-108211 update_memory_item /
+    save_memory_item validity params) MUST call this function before writing.
+
+    Each argument may be None or an empty string (treated as None). A non-None value
+    is parsed with parse_utc, so format errors raise ValueError. Equality is allowed.
+    Returns (valid_from_or_None, valid_until_or_None) unchanged otherwise.
+    """
+    lo = valid_from if valid_from else None
+    hi = valid_until if valid_until else None
+    lo_dt = parse_utc(lo) if lo is not None else None
+    hi_dt = parse_utc(hi) if hi is not None else None
+    if lo_dt is not None and hi_dt is not None and lo_dt > hi_dt:
+        raise ValueError("valid_from must be <= valid_until")
+    return (lo, hi)
+
+
 def item_end(status, closed_at, valid_until) -> Optional[datetime]:
     """end(row): the earlier of closed_at (if retired) and valid_until; else None."""
     ends = []
@@ -245,7 +267,9 @@ def decision_statuses_for(conn, sessions) -> dict:
                     [(e, item_end(r["status"], r["closed_at"], r["valid_until"])) for e, r in rows],
                     s.start_date)
                 if epoch is None:
-                    epoch = rows[-1][0]
+                    # Session postdates every closed epoch and is not yet mirrored:
+                    # absent from `out`, so the decision is shown (fail-open).
+                    continue
                 out[(s.id, text)] = dict(next(r for e, r in rows if e == epoch))
     except (sqlite3.Error, ValueError) as exc:
         raise StatusLookupError(str(exc)) from exc

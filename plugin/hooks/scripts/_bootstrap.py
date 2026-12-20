@@ -62,6 +62,11 @@ _SESSION_CORE_CLOSURE = (
     "core/db_semantic.py",
     "core/db_memory_items.py",
     "core/database.py",
+    # SH-108896: correcting_dream (fallback --run-correcting-dream & co) needs
+    # these two, and only these two, beyond the closure above.
+    "core/secret_redaction.py",
+    "core/summarizer_backends.py",
+    "core/correcting_dream.py",
 )
 
 _DEGRADED_WARNED = False

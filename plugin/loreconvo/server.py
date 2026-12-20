@@ -34,18 +34,17 @@ except ModuleNotFoundError as _exc:
 from pydantic import BaseModel, ConfigDict, Field
 from core.models import Session
 from core.secret_redaction import redact_secrets
+from core import verbatim
 from core.verbatim import EXTERNAL_SURFACES, MAX_EXTERNAL_ID_CHARS
 from core.database import (
     SessionDatabase, SessionLimitReachedError,
     _pinning_enabled, parse_session_id, truncate_session_fields, normalize_project_name,
+    _normalize_tags,
 )
 from core.loredocs_bridge import (
-    CROSS_LINK_EMBEDDING_MODEL,
-    LoreDocsAccessError,
-    LoreDocsSchemaError,
     discover_loredocs_db,
-    get_cross_product_links,
-    link_session_to_doc,
+    docs_for_session_payload,
+    session_link_doc_payload,
 )
 from core.config import (
     Config,
@@ -150,6 +149,32 @@ def _get_db() -> SessionDatabase:
     return _db
 
 
+_STATIC_SURFACE_TEXT = "use external_surface; see the enum error for valid values"
+
+
+def _surface_doc_text() -> str:
+    """save_session surface text computed from the verbatim registry (SH-108609).
+
+    Falls back to a static sentence so a registry bug cannot stop the import.
+    """
+    try:
+        return verbatim.describe_surfaces()
+    except Exception:
+        return _STATIC_SURFACE_TEXT
+
+
+def _id_env_tool_names() -> str:
+    """Capitalised names of surfaces with an id env var, e.g. 'Codex/Cursor/Hermes'."""
+    try:
+        return "/".join(s.name.capitalize()
+                        for s in verbatim.SURFACES.values() if s.id_env_var)
+    except Exception:
+        return "other tools"
+
+
+_SURFACE_DOC = _surface_doc_text()
+_ID_ENV_TOOLS = _id_env_tool_names()
+
 mcp = FastMCP(
     "loreconvo",
     instructions=(
@@ -159,7 +184,8 @@ mcp = FastMCP(
         "Use get_recent_sessions to see what was done recently. "
         "Use vault_suggest to get proactive recommendations on what to revisit. "
         "Use loreconvo_onboard to set up your workspace on first install. "
-        "Fields: surface identifies the platform (code/chat/cowork; for Codex/Cursor/Hermes use surface='code' with external_surface), "
+        "Fields: surface identifies the platform (code/chat/cowork; for " + _ID_ENV_TOOLS
+        + " use surface='code' with external_surface), "
         "project is a snake_case workspace identifier, "
         "tags use conventions status:*, priority:*, agent:* (see your setup doc), "
         "skills_used lists skill names invoked (not tool names). "
@@ -200,27 +226,14 @@ def _compress_summary(raw_summary: str) -> str:
         return raw_summary
 
 
-def _normalize_tags(tags: list[str] | None) -> list[str]:
-    if not tags:
-        return []
-    result: list[str] = []
-    seen: set[str] = set()
-    for tag in tags:
-        if isinstance(tag, str) and ',' in tag:
-            parts = [t.strip() for t in tag.split(',') if t.strip()]
-            for part in parts:
-                if part not in seen:
-                    result.append(part)
-                    seen.add(part)
-        else:
-            tag_str = str(tag).strip() if tag else ''
-            if tag_str and tag_str not in seen:
-                result.append(tag_str)
-                seen.add(tag_str)
-    return result
+def _fill_surface_doc(fn):
+    """Fill the {surface_doc} placeholder in fn.__doc__ before mcp.tool reads it (SH-108609)."""
+    fn.__doc__ = fn.__doc__.replace("{surface_doc}", _SURFACE_DOC)
+    return fn
 
 
 @mcp.tool(title="Save Session")
+@_fill_surface_doc
 def save_session(
     title: str,
     surface: str,
@@ -291,11 +304,9 @@ def save_session(
             session_id and lore_session_id are provided, they must match.
         external_session_id: The calling tool's own id for this conversation,
             if it exposes one. Lets LoreConvo find the conversation's
-            transcript later. Read it from your environment when present:
-            CODEX_THREAD_ID (Codex), CURSOR_CONVERSATION_ID (Cursor),
-            HERMES_SESSION_ID (Hermes). Omit it if none is set.
-        external_surface: Which tool that id belongs to: 'codex', 'cursor',
-            'hermes', 'claude_code' or 'cowork'. Optional; identifies the
+            transcript later. {surface_doc}
+        external_surface: Which tool that id belongs to (one of the valid values
+            listed under external_session_id). Optional; identifies the
             vendor when saving sessions from external tools even without
             an external_session_id.
     """
@@ -398,6 +409,19 @@ def save_session(
                               "conversation was not recorded (%s)."
                               % type(exc).__name__)
 
+    verbatim_result = None
+    if external_session_id and external_surface:
+        try:
+            from core.storage_core import redact_text as _redact_text
+            from core.verbatim import capture_for_external
+            _db = _get_db()
+            with _db._write_context() as _conn:
+                verbatim_result = capture_for_external(
+                    _conn, saved_id, external_surface, external_session_id,
+                    _redact_text, Path(_db.config.db_path).parent)
+        except Exception as exc:
+            logger.warning("Verbatim capture failed: %s", exc)
+
     # first-use nudge
     config_exists = _onboard_config_path(_get_db()).exists()
     is_first_session = _get_db().session_count() == 1 and not config_exists
@@ -410,6 +434,9 @@ def save_session(
         result["warning"] = source_warning
     if fields_truncated:
         result["truncated"] = True
+    if verbatim_result and (verbatim_result["stored"]
+                            or verbatim_result["reason"] not in ("no_reader", "disabled")):
+        result["verbatim"] = verbatim_result
     if is_first_session:
         result["setup_tip"] = (
             "First session detected. Run loreconvo_onboard() to set up tag "
@@ -440,41 +467,11 @@ def delete_session(
         {"status": "deleted", "session_id": "..."} on success
         {"status": "error", "error": "message"} on failure
     """
-    if not confirm:
-        return {
-            "status": "error",
-            "error": "Deletion requires confirmation. Set confirm=True to proceed."
-        }
-
-    session_id = resolve_session_id(session_id, lore_session_id, required=True)
-
-    # Check if session exists and its pinning status
-    existing = _get_db().get_session(session_id)
-    if not existing:
-        return {
-            "status": "error",
-            "error": f"Session '{session_id}' not found."
-        }
-
-    if existing.keep_forever:
-        return {
-            "status": "error",
-            "error": f"Session '{session_id}' is pinned and cannot be deleted. "
-                     "Unpin it first with pin_session(keep_forever=False)."
-        }
-
-    # Perform deletion (deletes SQLite row and Lance index entry via _lance_delete_safe)
-    success = _get_db().delete_session(session_id)
-    if success:
-        return {
-            "status": "deleted",
-            "session_id": session_id
-        }
-    else:
-        return {
-            "status": "error",
-            "error": "Failed to delete session (internal error)."
-        }
+    # The confirm refusal precedes id resolution (unchanged MCP behavior); the
+    # payload method re-checks it, so the refusal text has one definition.
+    if confirm:
+        session_id = resolve_session_id(session_id, lore_session_id, required=True)
+    return _get_db().delete_session_payload(session_id, confirm=confirm)
 
 
 @mcp.tool(title="Update Session")
@@ -518,61 +515,12 @@ def update_session(
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=True)
 
-    if surface is not None and surface not in ALLOWED_SURFACES:
-        return {
-            "status": "error",
-            "error": f"Invalid surface '{surface}'. Must be one of: {', '.join(ALLOWED_SURFACES)}"
-        }
-
-    # Verify the session exists before attempting the update.
-    existing = _get_db().get_session(session_id)
-    if not existing:
-        return {
-            "status": "error",
-            "error": f"Session '{session_id}' not found."
-        }
-
-    # Build kwargs dict, only including fields that were explicitly provided.
-    update_kwargs: dict = {}
-    if title is not None:
-        update_kwargs["title"] = title
-    if summary is not None:
-        update_kwargs["summary"] = summary
-    if surface is not None:
-        update_kwargs["surface"] = surface
-    if project is not None:
-        update_kwargs["project"] = project
-    if tags is not None:
-        update_kwargs["tags"] = _normalize_tags(tags)
-    if decisions is not None:
-        update_kwargs["decisions"] = decisions
-    if artifacts is not None:
-        update_kwargs["artifacts"] = artifacts
-    if open_questions is not None:
-        update_kwargs["open_questions"] = open_questions
-    if reasoning_notes is not None:
-        update_kwargs["reasoning_notes"] = reasoning_notes
-
-    if not update_kwargs:
-        return {
-            "status": "error",
-            "error": "No fields provided to update. Pass at least one of: "
-                     "title, summary, surface, project, tags, decisions, "
-                     "artifacts, open_questions, reasoning_notes."
-        }
-
-    updated = _get_db().update_session(session_id, **update_kwargs)
-    if updated:
-        return {
-            "status": "updated",
-            "session_id": session_id,
-            "title": updated.title,
-        }
-    else:
-        return {
-            "status": "error",
-            "error": "Failed to update session (internal error)."
-        }
+    return _get_db().update_session_payload(
+        session_id,
+        title=title, summary=summary, surface=surface, project=project,
+        tags=tags, decisions=decisions, artifacts=artifacts,
+        open_questions=open_questions, reasoning_notes=reasoning_notes,
+    )
 
 
 @mcp.tool(title="Get Recent Sessions")
@@ -2006,39 +1954,10 @@ def get_docs_for_session(session_id: str | None = None, limit: int = 5, lore_ses
         reason                  -- set when cross_product_available is False
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=True)
-    try:
-        ld_db = discover_loredocs_db()
-    except LoreDocsAccessError as exc:
-        return {
-            "schema_version": 0,
-            "cross_product_available": False,
-            "reason": f"LoreDocs installed but unreachable: {exc}",
-            "links": [],
-        }
-    if ld_db is None:
-        return {
-            "schema_version": 0,
-            "cross_product_available": False,
-            "reason": "LoreDocs not installed",
-            "links": [],
-        }
-
-    try:
-        return get_cross_product_links(
-            ld_db,
-            source_product="loreconvo",
-            source_id=session_id,
-            current_embedding_model=CROSS_LINK_EMBEDDING_MODEL,
-            limit=limit,
-            is_pro=_get_db().config.is_pro,
-        )
-    except LoreDocsSchemaError as exc:
-        return {
-            "schema_version": 0,
-            "cross_product_available": False,
-            "reason": f"LoreDocs schema too old: {exc}",
-            "links": [],
-        }
+    return docs_for_session_payload(
+        session_id, limit, _get_db().config.is_pro,
+        discover=discover_loredocs_db,
+    )
 
 
 @mcp.tool(title="Link Session to Doc")
@@ -2066,24 +1985,10 @@ def session_link_doc(*, session_id: str | None = None, doc_id: str, vault_id: st
                    | "document not found"
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=True)
-    try:
-        ld_db = discover_loredocs_db()
-    except LoreDocsAccessError as exc:
-        return {"ok": False, "reason": f"LoreDocs installed but unreachable: {exc}"}
-    if ld_db is None:
-        return {"ok": False, "reason": "LoreDocs not installed"}
-
-    try:
-        return link_session_to_doc(
-            ld_db,
-            session_id=session_id,
-            doc_id=doc_id,
-            vault_id=vault_id,
-            link_type="manual",
-            is_pro=_get_db().config.is_pro,
-        )
-    except LoreDocsSchemaError as exc:
-        return {"ok": False, "reason": f"LoreDocs schema too old: {exc}"}
+    return session_link_doc_payload(
+        session_id, doc_id, vault_id, _get_db().config.is_pro,
+        discover=discover_loredocs_db,
+    )
 
 
 @mcp.tool(title="Get Server Info")
