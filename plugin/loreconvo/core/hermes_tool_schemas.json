@@ -403,7 +403,7 @@
     },
     {
       "name": "get_recent_sessions",
-      "description": "Get recent session summaries.\n\nUse to see what work was done recently, optionally filtered by project or skill.\n\nArgs:\n    limit: Max sessions to return (default 10)\n    days_back: How far back to look (default 30 days)\n    project: Filter to sessions in this project\n    skill: Filter to sessions that used this skill\n    include_resolved: If True, open questions already answered (or marked\n        wont-answer) via transition_memory_item are shown labelled\n        \"[resolved]\" instead of hidden. Default False.\n",
+      "description": "Get recent session summaries.\n\nUse to see what work was done recently, optionally filtered by project or skill.\n\nArgs:\n    limit: Max sessions to return (default 10)\n    days_back: How far back to look (default 30 days)\n    project: Filter to sessions in this project\n    skill: Filter to sessions that used this skill\n    include_resolved: If True, open questions already answered (or marked\n        wont-answer) via transition_memory_item are shown labelled\n        \"[resolved]\" instead of hidden. Default False. Superseded/expired\n        decisions are then labelled '[superseded by ...]' / '[expired YYYY-MM-DD]'\n        instead of hidden.\n",
       "parameters": {
         "properties": {
           "limit": {
@@ -606,7 +606,7 @@
     },
     {
       "name": "get_context_for",
-      "description": "Get relevant session context for a topic.\n\nUse at the start of a session to load prior decisions and context about a topic.\nReturns the most relevant session excerpts.\n\nArgs:\n    topic: The topic to find context for (e.g., 'K-1 parser', 'rental insurance')\n    max_results: Max excerpts to return (default 5)\n    include_external: If True, include sessions flagged as external_tool_session.\n        Default False.\n    semantic: If True, use LanceDB hybrid search (Pro only). Falls back to FTS5\n        if index not yet built.\n    include_passages: Return up to three matching passages of stored\n        conversation text per session. Default True.\n    include_resolved: If True, open questions already answered (or marked\n        wont-answer) via transition_memory_item are shown labelled\n        \"[resolved]\" instead of hidden. Default False. Each result carries\n        question_status 'applied' or 'unavailable'.\n",
+      "description": "Get relevant session context for a topic.\n\nUse at the start of a session to load prior decisions and context about a topic.\nReturns the most relevant session excerpts.\n\nArgs:\n    topic: The topic to find context for (e.g., 'K-1 parser', 'rental insurance')\n    max_results: Max excerpts to return (default 5)\n    include_external: If True, include sessions flagged as external_tool_session.\n        Default False.\n    semantic: If True, use LanceDB hybrid search (Pro only). Falls back to FTS5\n        if index not yet built.\n    include_passages: Return up to three matching passages of stored\n        conversation text per session. Default True.\n    include_resolved: If True, open questions already answered (or marked\n        wont-answer) via transition_memory_item are shown labelled\n        \"[resolved]\" instead of hidden. Default False. Each result carries\n        question_status 'applied' or 'unavailable'. Superseded/expired\n        decisions are then labelled '[superseded by ...]' / '[expired YYYY-MM-DD]'\n        instead of hidden.\n",
       "parameters": {
         "properties": {
           "topic": {
@@ -1972,7 +1972,7 @@
     },
     {
       "name": "save_memory_item",
-      "description": "Save a structured memory item: a decision, open question, or artifact.\n\nReplaces the old free-text decisions/open_questions/artifacts lists on\nsessions with queryable, lifecycle-tracked rows. Idempotent when\nexternal_id is given: a second save with the same (project, external_id)\nreturns the existing item (created=False) instead of creating a duplicate.\n\nArgs:\n    item_type: One of 'decision', 'open_question', 'artifact'.\n    title: The decision text, the question text, or the artifact identifier.\n        Capped at 4096 chars.\n    body: Free-text detail/rationale for decision/open_question. Ignored\n        for artifacts -- use artifact_type instead. Capped at 4096 chars.\n    session_id: Originating session, if any. Must reference an existing session.\n    project: Project namespace (default 'unspecified').\n    tags: Freeform tag list.\n    metadata: Freeform key-value metadata (mainly for artifacts).\n    external_id: Caller-supplied dedup key, unique per (project, external_id).\n    artifact_type: For item_type='artifact', the artifact's type (e.g. 'file', 'url').\n    lore_session_id: Alias for session_id (for remote-devices bridge compatibility).\n        If both are provided, they must match.\n",
+      "description": "Save a structured memory item: a decision, open question, or artifact.\n\nReplaces the old free-text decisions/open_questions/artifacts lists on\nsessions with queryable, lifecycle-tracked rows. Idempotent when\nexternal_id is given: a second save with the same (project, external_id)\nreturns the existing item (created=False) instead of creating a duplicate.\n\nArgs:\n    item_type: One of 'decision', 'open_question', 'artifact'.\n    title: The decision text, the question text, or the artifact identifier.\n        Capped at 4096 chars.\n    body: Free-text detail/rationale for decision/open_question. Ignored\n        for artifacts -- use artifact_type instead. Capped at 4096 chars.\n    session_id: Originating session, if any. Must reference an existing session.\n    project: Project namespace (default 'unspecified').\n    tags: Freeform tag list.\n    metadata: Freeform key-value metadata (mainly for artifacts).\n    external_id: Caller-supplied dedup key, unique per (project, external_id).\n    artifact_type: For item_type='artifact', the artifact's type (e.g. 'file', 'url').\n    lore_session_id: Alias for session_id (for remote-devices bridge compatibility).\n        If both are provided, they must match.\n    valid_from: Optional ISO 8601 start of the item's validity window.\n    valid_until: Optional ISO 8601 end of the item's validity window.\n    supersedes: Id of an earlier decision this item replaces; the earlier\n        item is linked as superseded by the new one.\n",
       "parameters": {
         "properties": {
           "item_type": {
@@ -2075,6 +2075,42 @@
             ],
             "default": null,
             "title": "Lore Session Id"
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Valid From"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Valid Until"
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Supersedes"
           }
         },
         "required": [
@@ -2087,7 +2123,7 @@
     },
     {
       "name": "query_memory_items",
-      "description": "Query structured memory items by type, project, status, and recency.\n\nArgs:\n    item_type: Filter to 'decision', 'open_question', or 'artifact'.\n    project: Filter to a project namespace.\n    status: Filter to a lifecycle status (e.g. 'active', 'open', 'retired').\n    artifact_type: Filter artifacts by their artifact_type. Only applies\n        with item_type='artifact'.\n    days: Only items created in the last N days.\n    limit: Max rows to return (default 50, max 200).\n    older_than_days: Only items created at least N days ago (e.g. stale\n        open questions: item_type='open_question', status='open').\n",
+      "description": "Query structured memory items by type, project, status, and recency.\n\nArgs:\n    item_type: Filter to 'decision', 'open_question', or 'artifact'.\n    project: Filter to a project namespace.\n    status: Filter to a lifecycle status (e.g. 'active', 'open', 'retired').\n    artifact_type: Filter artifacts by their artifact_type. Only applies\n        with item_type='artifact'.\n    days: Only items created in the last N days.\n    limit: Max rows to return (default 50, max 200).\n    older_than_days: Only items created at least N days ago (e.g. stale\n        open questions: item_type='open_question', status='open').\n    superseded: False hides superseded decisions, True returns only\n        superseded ones; omit for no filtering.\n    chain_for: Id of a decision; returns that decision's whole\n        supersession chain.\n",
       "parameters": {
         "properties": {
           "item_type": {
@@ -2166,6 +2202,30 @@
             ],
             "default": null,
             "title": "Older Than Days"
+          },
+          "superseded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Superseded"
+          },
+          "chain_for": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Chain For"
           }
         },
         "title": "query_memory_itemsArguments",
@@ -2174,7 +2234,7 @@
     },
     {
       "name": "transition_memory_item",
-      "description": "Move a memory item through its lifecycle.\n\nValid transitions: 'retire' (decision -> retired); 'answer' and\n'wont-answer' (open_question -> answered / wont-answer). Already-closed\nitems return code='already_closed' so callers can retry idempotently.\n\nArgs:\n    item_id: The memory item's id.\n    transition: 'retire', 'answer', or 'wont-answer'.\n    reason: Optional free-text reason recorded on close.\n    closing_session_id: Session performing the transition, if any. Must\n        reference an existing session.\n",
+      "description": "Move a memory item through its lifecycle.\n\nValid transitions: 'retire' (decision -> retired); 'reinstate' (retired\ndecision -> active; refused with code='newer_epoch_exists' when a newer\nepoch exists); 'answer' and 'wont-answer' (open_question -> answered /\nwont-answer). Already-closed items return code='already_closed' so\ncallers can retry idempotently.\n\nArgs:\n    item_id: The memory item's id.\n    transition: 'retire', 'reinstate', 'answer', or 'wont-answer'.\n    reason: Optional free-text reason recorded on close.\n    closing_session_id: Session performing the transition, if any. Must\n        reference an existing session.\n    superseded_by: With transition='retire' on a decision, id of the\n        replacing decision; retires and links in one transaction.\n",
       "parameters": {
         "properties": {
           "item_id": {
@@ -2208,6 +2268,18 @@
             ],
             "default": null,
             "title": "Closing Session Id"
+          },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Superseded By"
           }
         },
         "required": [
@@ -2296,7 +2368,7 @@
     },
     {
       "name": "update_memory_item",
-      "description": "Correct a memory item's title, body, tags, or metadata, or move it between projects.\n\nMoving projects requires allow_project_change=True as an explicit guard\nagainst accidental cross-project moves. If the item has an external_id,\nthe move is rejected with code='external_id_conflict' when the\ndestination project already has an item with that external_id.\n\nArgs:\n    item_id: The memory item's id.\n    title: New title, if changing.\n    body: New body, if changing. Capped at 4096 chars.\n    tags: New tag list, if changing (replaces, not merges).\n    metadata: New metadata dict, if changing (replaces, not merges).\n    new_project: Destination project, if moving.\n    allow_project_change: Must be True to actually move projects.\n",
+      "description": "Correct a memory item's title, body, tags, or metadata, or move it between projects.\n\nMoving projects requires allow_project_change=True as an explicit guard\nagainst accidental cross-project moves. If the item has an external_id,\nthe move is rejected with code='external_id_conflict' when the\ndestination project already has an item with that external_id.\n\nArgs:\n    item_id: The memory item's id.\n    title: New title, if changing.\n    body: New body, if changing. Capped at 4096 chars.\n    tags: New tag list, if changing (replaces, not merges).\n    metadata: New metadata dict, if changing (replaces, not merges).\n    new_project: Destination project, if moving.\n    allow_project_change: Must be True to actually move projects.\n    valid_from: New ISO 8601 validity start; omit to leave unchanged,\n        '' to clear. Refused with code='newer_epoch_exists' on a\n        non-latest epoch.\n    valid_until: New ISO 8601 validity end; omit to leave unchanged,\n        '' to clear. Refused with code='newer_epoch_exists' on a\n        non-latest epoch.\n",
       "parameters": {
         "properties": {
           "item_id": {
@@ -2371,6 +2443,30 @@
             "default": false,
             "title": "Allow Project Change",
             "type": "boolean"
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Valid From"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Valid Until"
           }
         },
         "required": [

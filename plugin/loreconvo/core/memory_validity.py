@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 DECISION_PREFIX = "dec:"
 DECISION_ITEM_TYPE = "decision"
 SUPERSEDE_CHAIN_DEPTH_CAP = 20
+DECISION_VALIDITY_UNAVAILABLE_LINE = "[decision validity unavailable]"
 _WS = re.compile(r"\s+")
 
 
@@ -238,6 +239,84 @@ def validate_supersede(conn, old_id: str, new_id: str) -> Optional[dict]:
     return err  # chain longer than any sane bound: refuse rather than guess
 
 
+def superseded_head(conn, item_id) -> Optional[str]:
+    """Follow superseded_by links from `item_id` to the chain head.
+
+    Returns the head id, or None when the first target row is missing (a
+    dangling link is NOT superseded: fail-visible). Depth capped, cycle safe.
+    """
+    row = conn.execute(
+        "SELECT superseded_by FROM memory_items WHERE id = ?", (item_id,)
+    ).fetchone()
+    if row is None or not row["superseded_by"]:
+        return None
+    target = row["superseded_by"]
+    if conn.execute("SELECT 1 FROM memory_items WHERE id = ?", (target,)).fetchone() is None:
+        return None
+    seen = {item_id}
+    head = target
+    for _ in range(SUPERSEDE_CHAIN_DEPTH_CAP):
+        if head in seen:
+            break
+        seen.add(head)
+        nxt = conn.execute(
+            "SELECT superseded_by FROM memory_items WHERE id = ?", (head,)
+        ).fetchone()
+        if nxt is None or not nxt["superseded_by"]:
+            break
+        nxt_id = nxt["superseded_by"]
+        if conn.execute("SELECT 1 FROM memory_items WHERE id = ?", (nxt_id,)).fetchone() is None:
+            break
+        head = nxt_id
+    return head
+
+
+def decision_label(row, now=None) -> Optional[str]:
+    """The one label rule: None means visible; a string means hidden + label."""
+    head = row.get("superseded_head")
+    if row.get("status") == "retired" and head and is_hidden(
+            row.get("status"), head, None, now):
+        return "[superseded by %s]" % head
+    valid_until = row.get("valid_until")
+    if valid_until:
+        now = now or datetime.now(timezone.utc)
+        until = parse_utc(valid_until)
+        if until < now:
+            return "[expired %s]" % until.strftime("%Y-%m-%d")
+    return None
+
+
+def render_decisions(session_id, decisions, statuses, include_hidden, now=None) -> list:
+    """Apply decision_label to each decision string of one session."""
+    out = []
+    for text in decisions or []:
+        row = statuses.get((session_id, text))
+        label = decision_label(row, now) if row is not None else None
+        if label is None:
+            out.append(text)
+        elif include_hidden:
+            out.append("%s %s" % (label, text))
+    return out
+
+
+def newer_epoch_conflict(conn, row) -> Optional[dict]:
+    """Error dict when `row` is a mirrored decision with a newer epoch present."""
+    ext = row["external_id"] if row["external_id"] else None
+    if not ext or not ext.startswith(DECISION_PREFIX):
+        return None
+    m = re.fullmatch(r"dec:([0-9a-f]{64}):(\d+)", ext)
+    if m is None:
+        return None
+    h, n = m.group(1), int(m.group(2))
+    rows = epoch_rows(conn, row["project"], h)
+    if not rows or rows[-1][0] <= n:
+        return None
+    active = rows[-1][1]["id"]
+    return {"ok": False, "code": "newer_epoch_exists",
+            "message": "A newer epoch of this decision exists; update that row instead.",
+            "active_id": active}
+
+
 def decision_statuses_for(conn, sessions) -> dict:
     """Batched lookup: {(session_id, decision_text): row} for mirrored decisions.
 
@@ -270,7 +349,9 @@ def decision_statuses_for(conn, sessions) -> dict:
                     # Session postdates every closed epoch and is not yet mirrored:
                     # absent from `out`, so the decision is shown (fail-open).
                     continue
-                out[(s.id, text)] = dict(next(r for e, r in rows if e == epoch))
+                chosen = dict(next(r for e, r in rows if e == epoch))
+                chosen["superseded_head"] = superseded_head(conn, chosen["id"])
+                out[(s.id, text)] = chosen
     except (sqlite3.Error, ValueError) as exc:
         raise StatusLookupError(str(exc)) from exc
     return out

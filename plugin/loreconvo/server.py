@@ -542,11 +542,14 @@ def get_recent_sessions(
         skill: Filter to sessions that used this skill
         include_resolved: If True, open questions already answered (or marked
             wont-answer) via transition_memory_item are shown labelled
-            "[resolved]" instead of hidden. Default False.
+            "[resolved]" instead of hidden. Default False. Superseded/expired
+            decisions are then labelled '[superseded by ...]' / '[expired YYYY-MM-DD]'
+            instead of hidden.
     """
     db = _get_db()
     sessions = db.get_recent_sessions(limit, days_back, project, skill)
     question_status = db.apply_question_status(sessions, include_resolved=include_resolved)
+    decision_status = db.apply_decision_status(sessions, include_resolved=include_resolved)
     return [
         {
             "id": s.id,
@@ -558,6 +561,7 @@ def get_recent_sessions(
             "decision_count": len(s.decisions),
             "open_questions": _framed(s.open_questions),
             "question_status": question_status,
+            "decision_status": decision_status,
             "skills": s.skills_used,
         }
         for s in sessions
@@ -586,14 +590,17 @@ def get_session(session_id: str | None = None, lore_session_id: str | None = Non
             If both are provided, they must match.
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=True)
-    session = _get_db().get_session(session_id)
+    db = _get_db()
+    session = db.get_session(session_id)
     if not session:
         return {"error": f"Session {session_id} not found"}
+    decision_status = db.apply_decision_status([session], include_resolved=True)
     return {
         "id": session.id,
         "title": session.title,
         "surface": session.surface,
         "project": session.project,
+        "decision_status": decision_status,
         "start_date": session.start_date,
         "end_date": session.end_date,
         "summary": _framed(session.summary),
@@ -698,7 +705,9 @@ def search_sessions(
     if error:
         return {"error": error}
 
-    results = _get_db().search_sessions(query, persona, tags, skills, project, limit, include_external=include_external, semantic=semantic, include_expired=include_expired, after=after, before=before, include_passages=include_passages)
+    db = _get_db()
+    results = db.search_sessions(query, persona, tags, skills, project, limit, include_external=include_external, semantic=semantic, include_expired=include_expired, after=after, before=before, include_passages=include_passages)
+    decision_status = db.apply_decision_status([r.session for r in results], include_resolved=True)
     return [
         {
             "id": r.session.id,
@@ -708,6 +717,7 @@ def search_sessions(
             "project": r.session.project,
             "summary_preview": _framed(r.session.summary[:300] + "..." if len(r.session.summary) > 300 else r.session.summary),
             "decisions": _framed(r.session.decisions),
+            "decision_status": decision_status,
             "match_score": r.match_score,
             "passages": [trust_framing.wrap_untrusted(p) if p else p for p in r.passages],
         }
@@ -741,7 +751,9 @@ def get_context_for(
         include_resolved: If True, open questions already answered (or marked
             wont-answer) via transition_memory_item are shown labelled
             "[resolved]" instead of hidden. Default False. Each result carries
-            question_status 'applied' or 'unavailable'.
+            question_status 'applied' or 'unavailable'. Superseded/expired
+            decisions are then labelled '[superseded by ...]' / '[expired YYYY-MM-DD]'
+            instead of hidden.
     """
     return _get_db().context_for_payload(
         topic, max_results, include_external=include_external, semantic=semantic,
@@ -1107,6 +1119,11 @@ def inject_agent_context(
         logger.warning("inject_agent_context: fan-out failed", exc_info=True)
         return {"status": "error", "code": "db_error", "message": "Database error occurred."}
 
+    try:
+        _get_db().apply_decision_status(
+            [r.session for r in raw_results], include_resolved=False)
+    except Exception:
+        logger.warning("inject_agent_context: decision status failed", exc_info=True)
     markdown, session_count, capped = _format_agent_context_markdown(raw_results)
     warning = None
     if capped:
@@ -1706,12 +1723,15 @@ def inspect_sessions(
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=False)
     if session_id:
-        session = _get_db().get_session(session_id)
+        db = _get_db()
+        session = db.get_session(session_id)
         if not session:
             return {"error": f"Session {session_id} not found"}
+        decision_status = db.apply_decision_status([session], include_resolved=True)
         return {
             "id": session.id,
             "title": session.title,
+            "decision_status": decision_status,
             "date": session.start_date[:16] if session.start_date else "",
             "surface": session.surface,
             "project": session.project,
@@ -2191,6 +2211,9 @@ def save_memory_item(
     external_id: str | None = None,
     artifact_type: str | None = None,
     lore_session_id: str | None = None,
+    valid_from: str | None = None,
+    valid_until: str | None = None,
+    supersedes: str | None = None,
 ) -> dict:
     """Save a structured memory item: a decision, open question, or artifact.
 
@@ -2213,12 +2236,17 @@ def save_memory_item(
         artifact_type: For item_type='artifact', the artifact's type (e.g. 'file', 'url').
         lore_session_id: Alias for session_id (for remote-devices bridge compatibility).
             If both are provided, they must match.
+        valid_from: Optional ISO 8601 start of the item's validity window.
+        valid_until: Optional ISO 8601 end of the item's validity window.
+        supersedes: Id of an earlier decision this item replaces; the earlier
+            item is linked as superseded by the new one.
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=False)
     return _get_db().save_memory_item(
         item_type=item_type, title=title, body=body, session_id=session_id,
         project=project, tags=tags, metadata=metadata, external_id=external_id,
-        artifact_type=artifact_type,
+        artifact_type=artifact_type, valid_from=valid_from,
+        valid_until=valid_until, supersedes=supersedes,
     )
 
 
@@ -2231,6 +2259,8 @@ def query_memory_items(
     days: int | None = None,
     limit: int = 50,
     older_than_days: int | None = None,
+    superseded: bool | None = None,
+    chain_for: str | None = None,
 ) -> dict:
     """Query structured memory items by type, project, status, and recency.
 
@@ -2244,11 +2274,16 @@ def query_memory_items(
         limit: Max rows to return (default 50, max 200).
         older_than_days: Only items created at least N days ago (e.g. stale
             open questions: item_type='open_question', status='open').
+        superseded: False hides superseded decisions, True returns only
+            superseded ones; omit for no filtering.
+        chain_for: Id of a decision; returns that decision's whole
+            supersession chain.
     """
     return _get_db().query_memory_items(
         item_type=item_type, project=project, status=status,
         artifact_type=artifact_type, days=days, limit=limit,
-        older_than_days=older_than_days,
+        older_than_days=older_than_days, superseded=superseded,
+        chain_for=chain_for,
     )
 
 
@@ -2258,23 +2293,28 @@ def transition_memory_item(
     transition: str,
     reason: str | None = None,
     closing_session_id: str | None = None,
+    superseded_by: str | None = None,
 ) -> dict:
     """Move a memory item through its lifecycle.
 
-    Valid transitions: 'retire' (decision -> retired); 'answer' and
-    'wont-answer' (open_question -> answered / wont-answer). Already-closed
-    items return code='already_closed' so callers can retry idempotently.
+    Valid transitions: 'retire' (decision -> retired); 'reinstate' (retired
+    decision -> active; refused with code='newer_epoch_exists' when a newer
+    epoch exists); 'answer' and 'wont-answer' (open_question -> answered /
+    wont-answer). Already-closed items return code='already_closed' so
+    callers can retry idempotently.
 
     Args:
         item_id: The memory item's id.
-        transition: 'retire', 'answer', or 'wont-answer'.
+        transition: 'retire', 'reinstate', 'answer', or 'wont-answer'.
         reason: Optional free-text reason recorded on close.
         closing_session_id: Session performing the transition, if any. Must
             reference an existing session.
+        superseded_by: With transition='retire' on a decision, id of the
+            replacing decision; retires and links in one transaction.
     """
     return _get_db().transition_memory_item(
         item_id=item_id, transition=transition, reason=reason,
-        closing_session_id=closing_session_id,
+        closing_session_id=closing_session_id, superseded_by=superseded_by,
     )
 
 
@@ -2343,6 +2383,8 @@ def update_memory_item(
     metadata: dict | None = None,
     new_project: str | None = None,
     allow_project_change: bool = False,
+    valid_from: str | None = None,
+    valid_until: str | None = None,
 ) -> dict:
     """Correct a memory item's title, body, tags, or metadata, or move it between projects.
 
@@ -2359,10 +2401,17 @@ def update_memory_item(
         metadata: New metadata dict, if changing (replaces, not merges).
         new_project: Destination project, if moving.
         allow_project_change: Must be True to actually move projects.
+        valid_from: New ISO 8601 validity start; omit to leave unchanged,
+            '' to clear. Refused with code='newer_epoch_exists' on a
+            non-latest epoch.
+        valid_until: New ISO 8601 validity end; omit to leave unchanged,
+            '' to clear. Refused with code='newer_epoch_exists' on a
+            non-latest epoch.
     """
     return _get_db().update_memory_item(
         item_id=item_id, title=title, body=body, tags=tags, metadata=metadata,
         new_project=new_project, allow_project_change=allow_project_change,
+        valid_from=valid_from, valid_until=valid_until,
     )
 
 

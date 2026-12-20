@@ -68,6 +68,14 @@ _SESSION_CORE_CLOSURE = (
     "core/summarizer_backends.py",
     "core/correcting_dream.py",
 )
+# SH-108211: decision validity needs only these four; memory_validity imports
+# secret_redaction and storage_core relatively, and timeutil for parse_iso_utc.
+_MEMORY_VALIDITY_CLOSURE = (
+    "core/timeutil.py",
+    "core/secret_redaction.py",
+    "core/storage_core.py",
+    "core/memory_validity.py",
+)
 
 _DEGRADED_WARNED = False
 _BREADCRUMB_DELETED_THIS_PROCESS = False
@@ -424,8 +432,9 @@ def resolve_verbatim(origin):
 # replaced, not kept.
 
 
-def _synthesize_session_core(src_root, broken_pkg, clear_breadcrumb=True):
-    """Synthesize the loreconvo package and load the session-core closure.
+def _synthesize_session_core(src_root, broken_pkg, clear_breadcrumb=True,
+                             closure=_SESSION_CORE_CLOSURE, what="session core"):
+    """Synthesize the loreconvo package and load the given closure.
 
     Registers 'loreconvo' and 'loreconvo.core' as package objects whose
     __path__ points at the checkout src/, then loads each closure module
@@ -434,10 +443,10 @@ def _synthesize_session_core(src_root, broken_pkg, clear_breadcrumb=True):
 
     Raises BootstrapError on any missing file or load failure.
     """
-    probed = [str(src_root / rel) for rel in _SESSION_CORE_CLOSURE]
+    probed = [str(src_root / rel) for rel in closure]
     missing = [p for p in probed if not Path(p).is_file()]
     if missing:
-        parts = ["Cannot resolve loreconvo session core."]
+        parts = [f"Cannot resolve loreconvo {what}."]
         parts.append(f"Missing closure files ({len(missing)}):")
         for p in missing:
             parts.append(f"  {p}")
@@ -465,7 +474,7 @@ def _synthesize_session_core(src_root, broken_pkg, clear_breadcrumb=True):
     core_pkg.__spec__ = None
     sys.modules["loreconvo.core"] = core_pkg
 
-    for rel in _SESSION_CORE_CLOSURE:
+    for rel in closure:
         name = "loreconvo." + rel[:-3].replace("/", ".")
         # Pop unconditionally: a failed path-1 import may have left a
         # partial module under this name (editable installs register the
@@ -476,7 +485,7 @@ def _synthesize_session_core(src_root, broken_pkg, clear_breadcrumb=True):
         try:
             _load_by_path(src_root / rel, name)
         except Exception as exc:
-            raise _raise_synth_failed(src_root, broken_pkg, exc) from exc
+            raise _raise_synth_failed(src_root, broken_pkg, exc, what) from exc
 
     if broken_pkg is not None:
         _warn_once_degraded(str(src_root), broken_pkg)
@@ -484,8 +493,8 @@ def _synthesize_session_core(src_root, broken_pkg, clear_breadcrumb=True):
         _clear_breadcrumb()
 
 
-def _raise_synth_failed(src_root, broken_pkg, exc):
-    parts = ["Cannot synthesize loreconvo session core."]
+def _raise_synth_failed(src_root, broken_pkg, exc, what="session core"):
+    parts = [f"Cannot synthesize loreconvo {what}."]
     parts.append(f"src root probed: {src_root}")
     parts.append(f"Failure: {exc!r}")
     if broken_pkg is not None:
@@ -575,6 +584,67 @@ def resolve_session_core(origin, clear_breadcrumb=True):
         )
     parts.append(
         "Remedy: pip install loreconvo, or run the fallback from a "
+        "checkout where hooks/ and src/ are siblings."
+    )
+    raise BootstrapError("\n".join(parts))
+
+
+def resolve_memory_validity(origin):
+    """Resolve the memory_validity module for a non-package caller (SH-108211).
+
+    Same two-path algorithm as resolve_session_core(), loading only the
+    _MEMORY_VALIDITY_CLOSURE. Never clears the breadcrumb: a SessionStart
+    lookup must not erase evidence of a storage_core bootstrap failure.
+
+    Args:
+        origin: Path(__file__) of the calling script.
+
+    Returns:
+        The memory_validity module object.
+
+    Raises:
+        BootstrapError: if neither the installed package nor a sibling
+            src/ checkout can provide memory_validity.
+    """
+    # Path 1 -- installed package, preferred.
+    broken_pkg = None
+    try:
+        if importlib.util.find_spec("loreconvo.core") is not None:
+            try:
+                from loreconvo.core import memory_validity
+                return memory_validity
+            except Exception as exc:
+                broken_pkg = exc  # remembered, NOT fatal -- see path 2
+    except ModuleNotFoundError as exc:
+        # See resolve_storage_core: a missing 'loreconvo' is the normal
+        # source-checkout layout, not a broken install.
+        if exc.name != "loreconvo":
+            broken_pkg = exc
+    except Exception as exc:
+        broken_pkg = exc
+
+    # Path 2 -- bounded upward search for a sibling src/ checkout.
+    base = origin.resolve().parent
+    for level in range(_MAX_UPWARD_LEVELS + 1):
+        root = base.parents[level - 1] if level else base
+        src_root = root / _SRC_REL
+        if src_root.is_dir():
+            _synthesize_session_core(src_root, broken_pkg, clear_breadcrumb=False,
+                                     closure=_MEMORY_VALIDITY_CLOSURE,
+                                     what="memory validity")
+            return sys.modules["loreconvo.core.memory_validity"]
+
+    parts = ["Cannot resolve loreconvo memory validity."]
+    parts.append(
+        "No installed package and no sibling src/ checkout within "
+        f"{_MAX_UPWARD_LEVELS} levels above {origin.resolve().parent}."
+    )
+    if broken_pkg is not None:
+        parts.append(
+            f"loreconvo package was found but is broken: {broken_pkg}"
+        )
+    parts.append(
+        "Remedy: pip install loreconvo, or run the hooks from a "
         "checkout where hooks/ and src/ are siblings."
     )
     raise BootstrapError("\n".join(parts))
