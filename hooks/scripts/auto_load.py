@@ -23,12 +23,13 @@ Total formatted context is capped at _MAX_CONTEXT_TOKENS to avoid bloat.
 import json
 import os
 import sys
+import types
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Bootstrap: resolve storage_core for non-package callers.
-from _bootstrap import resolve_storage_core, BootstrapError
+from _bootstrap import resolve_storage_core, resolve_memory_validity, BootstrapError
 
 try:
     _storage = resolve_storage_core(Path(__file__), clear_breadcrumb=False)
@@ -60,6 +61,10 @@ _MAX_CONTEXT_TOKENS = int(os.environ.get("LORECONVO_AUTO_LOAD_MAX_TOKENS", "1000
 
 MEMORY_MD_NAMESPACE = uuid.UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")  # URL namespace
 MEMORY_MD_MAX_LINES = 200  # match Claude Code's startup line limit
+# Mirrors memory_validity.DECISION_VALIDITY_UNAVAILABLE_LINE. Kept local so the
+# line still renders when the memory_validity resolver itself has failed;
+# tests/test_auto_load_decision_validity.py asserts the two stay equal.
+DECISION_VALIDITY_UNAVAILABLE_LINE = "[decision validity unavailable]"
 
 
 def get_db_path():
@@ -318,6 +323,40 @@ def question_statuses_for(db_path, sessions):
         return {}, False
 
 
+def decision_statuses_for(db_path, sessions):
+    """ONE batched decision-validity lookup for every decision in the rendered
+    set (SH-108211). Returns (statuses, available). available=False means the
+    lookup could not run -- the caller shows the full legacy decision list plus
+    the "[decision validity unavailable]" line, never a silently-trimmed list.
+    The resolver is called here, lazily, so a bootstrap failure fails open.
+    """
+    adapted = []
+    for session in sessions:
+        decisions = _parse_list_field(session.get("decisions", "[]"))
+        if decisions:
+            adapted.append(types.SimpleNamespace(
+                id=session.get("id"),
+                project=session.get("project"),
+                start_date=session.get("start_date"),
+                decisions=decisions,
+            ))
+    if not adapted:
+        return {}, True
+    if not db_path or not os.path.exists(db_path):
+        sys.stderr.write("LoreConvo auto-load: decision validity unavailable: no database\n")
+        return {}, False
+    try:
+        memory_validity = resolve_memory_validity(Path(__file__))
+        conn = _open_conn(db_path, busy_timeout_ms=2000)
+        try:
+            return memory_validity.decision_statuses_for(conn, adapted), True
+        finally:
+            conn.close()
+    except Exception as exc:
+        sys.stderr.write(f"LoreConvo auto-load: decision validity unavailable: {exc}\n")
+        return {}, False
+
+
 def format_context(sessions, cwd, db_path=None, session_nonce=None):
     """Format session data into a concise context block for Claude.
 
@@ -371,6 +410,21 @@ def format_context(sessions, cwd, db_path=None, session_nonce=None):
     if not status_available:
         lines.append(_storage.QUESTION_STATUS_UNAVAILABLE_LINE)
         lines.append("")
+
+    # SH-108211: superseded/expired decisions are hidden per memory_items epoch
+    # row. Same contract as questions: a failed lookup shows the full list and
+    # says so.
+    decision_statuses, decision_status_available = decision_statuses_for(db_path, sessions)
+    if not decision_status_available:
+        lines.append(DECISION_VALIDITY_UNAVAILABLE_LINE)
+        lines.append("")
+
+    # Resolved lazily and only when there is something to render; the lookup
+    # above already proved the resolver works when status is available.
+    decision_module = None
+    if decision_status_available and any(
+            _parse_list_field(s.get("decisions", "[]")) for s in sessions):
+        decision_module = resolve_memory_validity(Path(__file__))
 
     # Wrapper overhead is subtracted from the budget once, up front, so the
     # per-block cap check below still reflects the real total context size
@@ -432,6 +486,9 @@ def format_context(sessions, cwd, db_path=None, session_nonce=None):
             decisions = json.loads(decisions_raw) if isinstance(decisions_raw, str) else (decisions_raw or [])
         except (json.JSONDecodeError, TypeError):
             decisions = []
+        if decision_module is not None:
+            decisions = decision_module.render_decisions(
+                session.get("id"), decisions, decision_statuses, include_hidden=False)
         if decisions:
             block.append("Key decisions:")
             for d in decisions[:4]:

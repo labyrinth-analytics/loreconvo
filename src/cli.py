@@ -114,6 +114,8 @@ def search(query, persona, project, skill, limit, semantic):
 
     for r in results:
         s = r.session
+        # SH-108211: hidden (superseded/expired) decisions print labelled.
+        db.apply_decision_status([s], include_resolved=True)
         click.echo(f"  [{r.match_score:.1f}] {s.start_date[:10]}  {s.title}")
         if s.decisions:
             for d in s.decisions[:2]:
@@ -144,6 +146,7 @@ def export(session_id, last, fmt, project, session_ids, export_all, out_path, da
     'python -m loreconvo.cli merge'. With --format anthropic-v1, exports to
     Anthropic managed-agents memory format. Both require LoreConvo Pro.
     """
+    # SH-108211: export never edits session data, so decisions are emitted as stored (no status rewrite).
     if fmt == "anthropic-v1":
         if not db.config.is_pro:
             click.echo(
@@ -470,6 +473,8 @@ def inspect(session_id, search, tag, surface, since, limit, show_stats, delete_i
         if not session:
             click.echo(f"Session {session_id} not found.")
             sys.exit(1)
+        # SH-108211: hidden (superseded/expired) decisions print labelled.
+        db.apply_decision_status([session], include_resolved=True)
         click.echo(f"Title:   {session.title}")
         click.echo(f"Date:    {session.start_date[:16]}")
         click.echo(f"Surface: {session.surface}")

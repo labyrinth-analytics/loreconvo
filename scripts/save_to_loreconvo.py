@@ -908,6 +908,10 @@ def cmd_context_for(args):
     print(f"{len(results)} context result(s) for '{args.context_topic}':")
     if any(r.get("question_status") != _storage.QUESTION_STATUS_APPLIED for r in results):
         print(_storage.QUESTION_STATUS_UNAVAILABLE_LINE)
+    if any(r.get("decision_status") != "applied" for r in results):
+        import importlib
+        memory_validity = importlib.import_module("loreconvo.core.memory_validity")
+        print(memory_validity.DECISION_VALIDITY_UNAVAILABLE_LINE)
     print()
     for r in results:
         print(f"[{r['date']}] {r['session_title']}")
@@ -960,6 +964,36 @@ def cmd_backfill_open_questions(args):
     finally:
         db.close()
     _print_backfill_report(report)
+    if not report["ok"]:
+        sys.exit(1)
+
+
+def _print_decision_backfill_report(report):
+    mode = "apply" if report["apply"] else "dry-run"
+    scope = report["project"] or "all projects"
+    print(f"Decision backfill ({mode}) for {scope}")
+    print(f"  sessions scanned:  {report['sessions_scanned']}")
+    print(f"  decisions seen:    {report['decisions_seen']}")
+    if report["apply"]:
+        print(f"  created:           {report['created']}")
+        if report["backup_path"]:
+            print(f"  backup: {report['backup_path']}")
+            print(f"  {BACKFILL_RESTORE_HELP}")
+    else:
+        print(f"  would create:      {report['would_create']}")
+        print("Dry run: no rows written. Re-run with --apply to write.")
+    if report.get("error"):
+        print(f"ERROR: {report['error']}", file=sys.stderr)
+
+
+def cmd_backfill_decisions(args):
+    """Mirror legacy session decisions into memory_items (dry-run unless --apply)."""
+    db = _session_database(args)
+    try:
+        report = db.backfill_decisions(project=args.project, apply=args.apply)
+    finally:
+        db.close()
+    _print_decision_backfill_report(report)
     if not report["ok"]:
         sys.exit(1)
 
@@ -1249,6 +1283,13 @@ def _print_memory_item_result(result):
     print(json.dumps(result, indent=2))
 
 
+def _tri_state_bool(value):
+    """Map a 'true'/'false' flag string (or an existing bool/None) to True/False/None."""
+    if value is None or isinstance(value, bool):
+        return value
+    return value == "true"
+
+
 def cmd_save_memory_item(args):
     """Save a structured memory item: decision, open_question, or artifact (save_memory_item)."""
     tags = _parse_json_arg(args.memory_item_tags, list, "--memory-item-tags")
@@ -1266,6 +1307,9 @@ def cmd_save_memory_item(args):
             metadata=metadata,
             external_id=args.memory_item_external_id,
             artifact_type=args.memory_item_artifact_type,
+            valid_from=getattr(args, "memory_item_valid_from", None),
+            valid_until=getattr(args, "memory_item_valid_until", None),
+            supersedes=getattr(args, "memory_item_supersedes", None),
         )
     finally:
         db.close()
@@ -1284,6 +1328,8 @@ def cmd_query_memory_items(args):
             days=args.memory_item_days,
             limit=args.memory_item_limit,
             older_than_days=getattr(args, "memory_item_older_than_days", None),
+            superseded=_tri_state_bool(getattr(args, "memory_item_superseded", None)),
+            chain_for=getattr(args, "memory_item_chain_for", None),
         )
     finally:
         db.close()
@@ -1299,6 +1345,7 @@ def cmd_transition_memory_item(args):
             transition=args.memory_item_transition,
             reason=args.memory_item_reason,
             closing_session_id=args.closing_session_id,
+            superseded_by=getattr(args, "memory_item_superseded_by", None),
         )
     finally:
         db.close()
@@ -1320,6 +1367,8 @@ def cmd_update_memory_item(args):
             metadata=metadata,
             new_project=args.new_project,
             allow_project_change=args.allow_project_change,
+            valid_from=getattr(args, "memory_item_valid_from", None),
+            valid_until=getattr(args, "memory_item_valid_until", None),
         )
     finally:
         db.close()
@@ -1501,6 +1550,13 @@ def main():
                              "(a re-run creates 0), after taking an integrity-checked "
                              "backup copy of sessions.db next to it. Optional --project. "
                              + BACKFILL_RESTORE_HELP)
+    parser.add_argument("--backfill-decisions", action="store_true", dest="backfill_decisions",
+                        help="Mirror every session's legacy decisions list into memory_items "
+                             "under epoch identity (SH-108211). Dry-run by default (prints "
+                             "would-create); --apply takes an integrity-checked backup copy "
+                             "of sessions.db first, then writes one session at a time, oldest "
+                             "first; idempotent (a re-run creates 0). Optional --project. "
+                             + BACKFILL_RESTORE_HELP)
     parser.add_argument("--suggest-resolved", action="store_true", dest="suggest_resolved",
                         help="Suggest-only: list open mirrored questions whose text appears "
                              "in a LATER session's decisions in the same project, labelled "
@@ -1547,8 +1603,29 @@ def main():
     parser.add_argument("--memory-item-limit", type=int, dest="memory_item_limit", default=50,
                         help="With --query-memory-items: max rows to return (default 50, max 200)")
     parser.add_argument("--memory-item-transition", type=str, dest="memory_item_transition",
-                        choices=["retire", "answer", "wont-answer"],
+                        choices=["retire", "reinstate", "answer", "wont-answer"],
                         help="Transition for --transition-memory-item")
+    parser.add_argument("--memory-item-valid-from", type=str, dest="memory_item_valid_from",
+                        default=None,
+                        help="ISO 8601 validity start, with --save-memory-item/--update-memory-item "
+                             "(update: '' clears)")
+    parser.add_argument("--memory-item-valid-until", type=str, dest="memory_item_valid_until",
+                        default=None,
+                        help="ISO 8601 validity end, with --save-memory-item/--update-memory-item "
+                             "(update: '' clears)")
+    parser.add_argument("--memory-item-supersedes", type=str, dest="memory_item_supersedes",
+                        default=None,
+                        help="Id of the earlier decision this item replaces, with --save-memory-item")
+    parser.add_argument("--memory-item-superseded", type=str, dest="memory_item_superseded",
+                        choices=["true", "false"], default=None,
+                        help="With --query-memory-items: false hides superseded decisions, "
+                             "true returns only superseded ones")
+    parser.add_argument("--memory-item-chain-for", type=str, dest="memory_item_chain_for",
+                        default=None,
+                        help="With --query-memory-items: decision id whose supersession chain to return")
+    parser.add_argument("--memory-item-superseded-by", type=str, dest="memory_item_superseded_by",
+                        default=None,
+                        help="With --transition-memory-item retire: id of the replacing decision")
     parser.add_argument("--memory-item-reason", type=str, dest="memory_item_reason",
                         help="Optional reason recorded on close, with --transition-memory-item")
     parser.add_argument("--closing-session-id", type=str, dest="closing_session_id",
@@ -1712,6 +1789,8 @@ def main():
         cmd_context_for(args)
     elif args.backfill_open_questions:
         cmd_backfill_open_questions(args)
+    elif args.backfill_decisions:
+        cmd_backfill_decisions(args)
     elif args.suggest_resolved:
         cmd_suggest_resolved(args)
     elif args.save_memory_item:

@@ -2529,6 +2529,8 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         )
         question_status = self.apply_question_status(
             [r.session for r in results], include_resolved=include_resolved)
+        decision_status = self.apply_decision_status(
+            [r.session for r in results], include_resolved=include_resolved)
         out = []
         for r in results:
             s = r.session
@@ -2547,6 +2549,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                 "passages": [trust_framing.wrap_untrusted(p) if p else p for p in passages] if passages else [],
                 "match_score": r.match_score,
                 "question_status": question_status,
+                "decision_status": decision_status,
             })
         return out
 
@@ -3878,6 +3881,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         rows = self.conn.execute(dec_sql, dec_params).fetchall()
         for row in rows:
             session = self._row_to_session(row)
+            self.apply_decision_status([session], include_resolved=False)
             if session.id not in seen_ids and len(session.decisions) >= 2:
                 suggestions.append({
                     "session_id": session.id,
@@ -5074,6 +5078,28 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                     s.open_questions, s.project, statuses, include_resolved)
         return QUESTION_STATUS_APPLIED
 
+    def apply_decision_status(self, sessions, include_resolved: bool = False) -> str:
+        """Rewrite each session's decisions in place per validity (hide/label).
+
+        ONE batched decision_statuses_for call. Superseded/expired decisions
+        are dropped, or labelled when include_resolved. Returns
+        QUESTION_STATUS_APPLIED or QUESTION_STATUS_UNAVAILABLE (lists untouched).
+        """
+        sessions = [s for s in sessions if s.decisions]
+        if not sessions:
+            return QUESTION_STATUS_APPLIED
+        if not self._memory_items_available:
+            return QUESTION_STATUS_UNAVAILABLE
+        try:
+            statuses = memory_validity.decision_statuses_for(self.conn, sessions)
+        except StatusLookupError as exc:
+            logger.warning("decision status lookup unavailable: %s", exc)
+            return QUESTION_STATUS_UNAVAILABLE
+        for s in sessions:
+            s.decisions = memory_validity.render_decisions(
+                s.id, s.decisions, statuses, include_resolved)
+        return QUESTION_STATUS_APPLIED
+
     def _backup_database_for_backfill(self, backup_dir: Optional[Path] = None) -> Path:
         """Consistent SQLite online-backup copy, integrity-checked, 0600.
 
@@ -5232,6 +5258,78 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             report["batches"] += 1
             report["longest_batch_seconds"] = max(report["longest_batch_seconds"], elapsed)
             start += batch_size
+        return report
+
+    def backfill_decisions(
+        self, project: Optional[str] = None, apply: bool = False,
+        backup_dir: Optional[Path] = None,
+    ) -> dict:
+        """Mirror every legacy session decision into memory_items (SH-108211).
+
+        Sessions are walked oldest-first (start_date, then id): the epoch rule
+        in memory_validity opens epochs by start_date, so an old session must
+        be mirrored before any newer one. Dry-run by default: ONE transaction
+        runs the mirror over every session and is rolled back, so would_create
+        counts exactly what apply would create (later sessions see earlier
+        ones). apply=True takes the integrity-checked backup first (refuses on
+        failure), then mirrors each session in its own short BEGIN IMMEDIATE.
+        Re-running creates 0. Nothing in `sessions` is edited.
+        """
+        report = {
+            "ok": True, "apply": bool(apply), "project": project,
+            "sessions_scanned": 0, "decisions_seen": 0, "would_create": 0,
+            "created": 0, "backup_path": None, "run_id": str(uuid.uuid4()),
+            "error": None,
+        }
+        if not self._memory_items_available:
+            report["ok"] = False
+            report["error"] = "memory_items_unavailable"
+            return report
+
+        sql = ("SELECT id, decisions FROM sessions "
+               "WHERE decisions IS NOT NULL AND decisions != '[]'")
+        params: list = []
+        if project:
+            sql += " AND project = ?"
+            params.append(normalize_project_name(project))
+        sql += " ORDER BY start_date ASC, id ASC"
+        session_ids = []
+        for row in self.conn.execute(sql, params).fetchall():
+            session_ids.append(row["id"])
+            report["decisions_seen"] += len(self._parse_json_field(row["decisions"]))
+        report["sessions_scanned"] = len(session_ids)
+
+        if not apply:
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            try:
+                with self._write_context() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        for sid in session_ids:
+                            report["would_create"] += memory_validity.mirror_session_decisions(
+                                conn, sid, now)
+                    finally:
+                        conn.execute("ROLLBACK")
+            except Exception as exc:
+                report["ok"] = False
+                report["error"] = f"dry run failed: {exc}"
+            return report
+
+        try:
+            report["backup_path"] = str(self._backup_database_for_backfill(backup_dir))
+        except Exception as exc:
+            report["ok"] = False
+            report["error"] = f"backup failed, refusing to apply: {exc}"
+            return report
+
+        for sid in session_ids:
+            try:
+                result = self.mirror_decisions(sid)
+            except Exception as exc:
+                report["ok"] = False
+                report["error"] = f"aborted on session {sid}: {exc}"
+                return report
+            report["created"] += result["created"]
         return report
 
     def suggest_resolved_open_questions(

@@ -28,6 +28,8 @@ class MemoryItemsMixin:
         session_id: Optional[str] = None, project: str = "unspecified",
         tags: Optional[list] = None, metadata: Optional[dict] = None,
         external_id: Optional[str] = None, artifact_type: Optional[str] = None,
+        valid_from: Optional[str] = None, valid_until: Optional[str] = None,
+        supersedes: Optional[str] = None,
     ) -> dict:
         """Save a decision, open_question, or artifact as a memory_items row.
 
@@ -60,6 +62,12 @@ class MemoryItemsMixin:
         if err is not None:
             return err
 
+        try:
+            valid_from, valid_until = _db().memory_validity.validate_validity_window(
+                valid_from, valid_until)
+        except ValueError as exc:
+            return {"ok": False, "code": "invalid_validity", "message": str(exc)}
+
         # Redact secret-shaped text before truncation [r4/sec-H6, r4/ops-L1].
         # tags and metadata KEYS are untouched (short controlled vocabulary /
         # field names, not values) [r4/dm-H1].
@@ -87,10 +95,12 @@ class MemoryItemsMixin:
                 conn.execute(
                     """INSERT OR IGNORE INTO memory_items
                        (id, item_type, session_id, project, tags, metadata, title,
-                        body, status, external_id, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        body, status, external_id, created_at, updated_at,
+                        valid_from, valid_until)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (item_id, item_type, session_id, project, tags_json, metadata_json,
-                     title, stored_body, status, external_id, now, now)
+                     title, stored_body, status, external_id, now, now,
+                     valid_from, valid_until)
                 )
                 changes = conn.execute("SELECT changes()").fetchone()[0]
                 if changes == 0 and external_id is not None:
@@ -108,6 +118,22 @@ class MemoryItemsMixin:
                         "ok": True, "id": existing["id"], "status": existing["status"],
                         "created": False,
                     }
+                if supersedes is not None:
+                    err = _db().memory_validity.validate_supersede(conn, supersedes, item_id)
+                    if err is None:
+                        old = conn.execute(
+                            "SELECT item_type, status FROM memory_items WHERE id = ?",
+                            (supersedes,)).fetchone()
+                        if old["item_type"] != "decision" or old["status"] != "active":
+                            err = {"ok": False, "code": "invalid_supersede",
+                                   "message": "supersedes must name an active decision."}
+                    if err is not None:
+                        conn.execute("ROLLBACK")
+                        return err
+                    _db()._close_memory_item_row(
+                        conn, supersedes, "retired", now, None, session_id)
+                    conn.execute("UPDATE memory_items SET superseded_by=? WHERE id=?",
+                                 (item_id, supersedes))
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")
@@ -120,6 +146,7 @@ class MemoryItemsMixin:
         status: Optional[str] = None, artifact_type: Optional[str] = None,
         days: Optional[int] = None, limit: int = 50,
         older_than_days: Optional[int] = None,
+        superseded: Optional[bool] = None, chain_for: Optional[str] = None,
     ) -> dict:
         """Query memory_items by type, project, status, artifact_type, and recency.
 
@@ -141,9 +168,15 @@ class MemoryItemsMixin:
                 "message": "item_type must be one of {}.".format(_db()._MEMORY_ITEM_TYPES),
             }
 
+        if chain_for is not None:
+            return self._memory_item_chain(chain_for)
+
         limit = max(1, min(int(limit), 200))
         clauses = []
         params = []
+        if superseded is not None:
+            sup = "(status = 'retired' AND superseded_by IS NOT NULL)"
+            clauses.append(sup if superseded else "NOT " + sup)
         if item_type is not None:
             clauses.append("item_type = ?")
             params.append(item_type)
@@ -173,14 +206,51 @@ class MemoryItemsMixin:
             (*params, limit)
         ).fetchall()
 
-        items = []
-        for r in rows:
-            item = dict(r)
-            item["tags"] = json.loads(item["tags"]) if item.get("tags") else []
-            item["metadata"] = json.loads(item["metadata"]) if item.get("metadata") else {}
-            items.append(item)
-
+        items = [self._memory_item_dict(r) for r in rows]
         return {"ok": True, "items": items, "count": len(items)}
+
+    @staticmethod
+    def _memory_item_dict(r) -> dict:
+        item = dict(r)
+        item["tags"] = json.loads(item["tags"]) if item.get("tags") else []
+        item["metadata"] = json.loads(item["metadata"]) if item.get("metadata") else {}
+        return item
+
+    def _memory_item_chain(self, item_id: str) -> dict:
+        """Supersede chain through item_id, oldest to newest (SH-108211)."""
+        cap = _db().memory_validity.SUPERSEDE_CHAIN_DEPTH_CAP
+        conn = self.conn
+        if conn.execute("SELECT 1 FROM memory_items WHERE id = ?", (item_id,)).fetchone() is None:
+            return {"ok": True, "items": [], "count": 0, "chain": True}
+        seen = {item_id}
+        older = []
+        cursor = item_id
+        for _ in range(cap):  # rows pointing back at cursor
+            prev = conn.execute(
+                "SELECT id FROM memory_items WHERE superseded_by = ? ORDER BY created_at, id LIMIT 1",
+                (cursor,)).fetchone()
+            if prev is None or prev["id"] in seen:
+                break
+            seen.add(prev["id"])
+            older.append(prev["id"])
+            cursor = prev["id"]
+        newer = []
+        cursor = item_id
+        for _ in range(cap):  # follow superseded_by forward
+            nxt = conn.execute(
+                "SELECT m2.id FROM memory_items m JOIN memory_items m2 ON m2.id = m.superseded_by "
+                "WHERE m.id = ?", (cursor,)).fetchone()
+            if nxt is None or nxt["id"] in seen:
+                break
+            seen.add(nxt["id"])
+            newer.append(nxt["id"])
+            cursor = nxt["id"]
+        ids = list(reversed(older)) + [item_id] + newer
+        items = []
+        for i in ids:
+            r = conn.execute("SELECT * FROM memory_items WHERE id = ?", (i,)).fetchone()
+            items.append(self._memory_item_dict(r))
+        return {"ok": True, "items": items, "count": len(items), "chain": True}
 
     def transition_memory_item(
         self, item_id: str, transition: str, reason: Optional[str] = None,
@@ -215,13 +285,36 @@ class MemoryItemsMixin:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
-                    "SELECT item_type, status FROM memory_items WHERE id = ?", (item_id,)
+                    "SELECT * FROM memory_items WHERE id = ?", (item_id,)
                 ).fetchone()
                 if row is None:
                     conn.execute("ROLLBACK")
                     return {"ok": False, "code": "not_found", "message": "No memory item with the given id."}
 
                 item_type, current_status = row["item_type"], row["status"]
+                if transition == "reinstate":
+                    if item_type != "decision" or current_status != "retired":
+                        conn.execute("ROLLBACK")
+                        return {
+                            "ok": False, "code": "invalid_transition",
+                            "message": "Only a retired decision can be reinstated.",
+                        }
+                    conflict = _db().memory_validity.newer_epoch_conflict(conn, row)
+                    if conflict is not None:
+                        conn.execute("ROLLBACK")
+                        return conflict
+                    meta = json.loads(row["metadata"]) if row["metadata"] else {}
+                    if closing_session_id:
+                        meta["reinstated_by_session_id"] = closing_session_id
+                    meta_json, _ = _db()._truncate_json_dict(meta)
+                    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    conn.execute(
+                        """UPDATE memory_items SET status='active', superseded_by=NULL,
+                           closed_at=NULL, closed_reason=NULL, closed_by_session_id=NULL,
+                           metadata=?, updated_at=? WHERE id=?""",
+                        (meta_json, now, item_id))
+                    conn.execute("COMMIT")
+                    return {"ok": True, "id": item_id, "status": "active"}
                 if current_status in _db()._MEMORY_ITEM_TERMINAL_STATUSES.get(item_type, set()):
                     conn.execute("ROLLBACK")
                     return {
@@ -450,6 +543,7 @@ class MemoryItemsMixin:
         self, item_id: str, title: Optional[str] = None, body: Optional[str] = None,
         tags: Optional[list] = None, metadata: Optional[dict] = None,
         new_project: Optional[str] = None, allow_project_change: bool = False,
+        valid_from: Optional[str] = None, valid_until: Optional[str] = None,
     ) -> dict:
         """Correct a memory item's fields, or move it between projects.
 
@@ -521,6 +615,25 @@ class MemoryItemsMixin:
                 if new_project and allow_project_change:
                     set_clauses.append("project = ?")
                     params.append(new_project)
+                if valid_from is not None or valid_until is not None:
+                    new_from = row["valid_from"] if valid_from is None else valid_from
+                    new_until = row["valid_until"] if valid_until is None else valid_until
+                    try:
+                        new_from, new_until = _db().memory_validity.validate_validity_window(
+                            new_from, new_until)
+                    except ValueError as exc:
+                        conn.execute("ROLLBACK")
+                        return {"ok": False, "code": "invalid_validity", "message": str(exc)}
+                    conflict = _db().memory_validity.newer_epoch_conflict(conn, row)
+                    if conflict is not None:
+                        conn.execute("ROLLBACK")
+                        return conflict
+                    if valid_from is not None:
+                        set_clauses.append("valid_from = ?")
+                        params.append(new_from)
+                    if valid_until is not None:
+                        set_clauses.append("valid_until = ?")
+                        params.append(new_until)
 
                 if not set_clauses:
                     if new_project and not allow_project_change:

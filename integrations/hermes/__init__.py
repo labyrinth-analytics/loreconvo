@@ -220,6 +220,8 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                 return ""
             # SH-106986: resolved questions are hidden in the recall block.
             self._db.apply_question_status([sr.session for sr in results])
+            # SH-108211: superseded/expired decisions are hidden from recall.
+            self._db.apply_decision_status([sr.session for sr in results], include_resolved=False)
 
             # Build a compact recall block from SearchResult objects
             lines: List[str] = ["[LoreConvo recall]"]
@@ -555,6 +557,8 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
             limit=limit,
             include_external=False,
         )
+        # SH-108211: superseded/expired decisions are hidden from search results.
+        self._db.apply_decision_status([sr.session for sr in results], include_resolved=False)
 
         sessions = []
         for sr in results:
@@ -598,6 +602,8 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         # SH-106986: same status-aware rendering as the MCP tool.
         question_status = self._db.apply_question_status(
             [sr.session for sr in results], include_resolved=include_resolved)
+        # SH-108211: superseded/expired decisions are hidden from context.
+        self._db.apply_decision_status([sr.session for sr in results], include_resolved=False)
 
         sessions = []
         decisions: List[str] = []
@@ -713,6 +719,8 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         s = self._db.get_session(session_id)
         if s is None:
             return json.dumps({"found": False, "session_id": session_id})
+        # SH-108211: superseded/expired decisions are hidden from the session payload.
+        self._db.apply_decision_status([s], include_resolved=False)
         return json.dumps({
             "found": True,
             "id": getattr(s, "id", ""),
