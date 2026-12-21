@@ -184,7 +184,7 @@ def _unsupported_layout_message(probed, broken_pkg):
             f"loreconvo package was found but is broken: {broken_pkg}"
         )
     parts.append(
-        "Remedy: pip install loreconvo, or run hooks from the "
+        "Remedy: install the loreconvo package, or run hooks from the "
         "distributed bundle where hooks/ and src/ are siblings."
     )
     return "\n".join(parts)
@@ -329,7 +329,7 @@ def resolve_timeutil(origin):
             f"loreconvo package was found but is broken: {broken_pkg}"
         )
     parts.append(
-        "Remedy: pip install loreconvo, or run hooks from the "
+        "Remedy: install the loreconvo package, or run hooks from the "
         "distributed bundle where hooks/ and src/ are siblings."
     )
     raise BootstrapError("\n".join(parts))
@@ -391,7 +391,7 @@ def resolve_verbatim(origin):
             f"loreconvo package was found but is broken: {broken_pkg}"
         )
     parts.append(
-        "Remedy: pip install loreconvo, or run hooks from the "
+        "Remedy: install the loreconvo package, or run hooks from the "
         "distributed bundle where hooks/ and src/ are siblings."
     )
     raise BootstrapError("\n".join(parts))
@@ -457,7 +457,7 @@ def _synthesize_session_core(src_root, broken_pkg, clear_breadcrumb=True,
                 f"loreconvo package was found but is broken: {broken_pkg}"
             )
         parts.append(
-            "Remedy: pip install loreconvo, or run the fallback from a "
+            "Remedy: install the loreconvo package, or run the fallback from a "
             "checkout where hooks/ and src/ are siblings."
         )
         raise BootstrapError("\n".join(parts))
@@ -504,7 +504,7 @@ def _raise_synth_failed(src_root, broken_pkg, exc, what="session core"):
             f"loreconvo package was found but is broken: {broken_pkg}"
         )
     parts.append(
-        "Remedy: pip install loreconvo, or run the fallback from a "
+        "Remedy: install the loreconvo package, or run the fallback from a "
         "checkout where hooks/ and src/ are siblings."
     )
     return BootstrapError("\n".join(parts))
@@ -585,7 +585,7 @@ def resolve_session_core(origin, clear_breadcrumb=True):
             f"loreconvo package was found but is broken: {broken_pkg}"
         )
     parts.append(
-        "Remedy: pip install loreconvo, or run the fallback from a "
+        "Remedy: install the loreconvo package, or run the fallback from a "
         "checkout where hooks/ and src/ are siblings."
     )
     raise BootstrapError("\n".join(parts))
@@ -646,7 +646,8 @@ def resolve_memory_validity(origin):
             f"loreconvo package was found but is broken: {broken_pkg}"
         )
     parts.append(
-        "Remedy: pip install loreconvo, or run the hooks from a "
+        "Remedy: install the loreconvo package from PyPI "
+        "(https://pypi.org/project/loreconvo/), or run the hooks from a "
         "checkout where hooks/ and src/ are siblings."
     )
     raise BootstrapError("\n".join(parts))

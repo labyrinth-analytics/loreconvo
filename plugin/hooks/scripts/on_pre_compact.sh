@@ -35,7 +35,7 @@ echo "$INPUT" | PYTHONPATH="$HOOK_PYTHONPATH" $RUN_PYTHON "$PLUGIN_ROOT/hooks/sc
 EXIT_CODE=$?
 
 # SH-13440: Log failure but exit 0 unconditionally.
-# Hooks must never break a customer session. The uvx invocation is
+# Hooks must never break a customer session. The uv tool runner invocation is
 # network-capable (first-run package download, PyPI reachability, etc.),
 # and a hook failure must not surface as a session error to the user.
 if [ "$EXIT_CODE" -ne 0 ]; then

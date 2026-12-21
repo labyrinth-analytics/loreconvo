@@ -2920,7 +2920,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
         # Discover LoreDocs and its Lance index
         # (SH-100670: direct sqlite3 access -- the loredocs package is not
-        # importable from LoreConvo's isolated uvx environment.)
+        # importable from LoreConvo's isolated tool-runner environment.)
         try:
             ld_db = discover_loredocs_db()
         except LoreDocsAccessError as exc:

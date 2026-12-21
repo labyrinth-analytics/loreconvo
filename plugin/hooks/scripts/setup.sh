@@ -14,7 +14,7 @@ mkdir -p "$PLUGIN_DATA"
 if ! command -v uv >/dev/null 2>&1; then
     if [ ! -f "$MARKER" ]; then
         echo "LoreConvo: 'uv' is required but not installed. Install it with:"
-        echo "  curl -LsSf https://astral.sh/uv/install.sh | sh"
+        echo "  https://docs.astral.sh/uv/getting-started/installation/"
         echo "then restart Claude Code. (This message shows once.)"
         touch "$MARKER"
     fi

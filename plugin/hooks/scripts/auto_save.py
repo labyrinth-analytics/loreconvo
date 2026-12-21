@@ -36,6 +36,8 @@ ensure_schema = _storage.ensure_schema
 upsert_session = _storage.upsert_session
 redact_parsed_session = _storage.redact_parsed_session
 redact_text = _storage.redact_text
+# One predicate for "explicit agent save" (SH-108245): shared with the summarizer.
+_has_explicit_save_signature = _storage.has_explicit_save_signature
 # One derivation of truncate-with-marker (SH-101877): the hook path and the
 # direct-write path share storage_core's implementation. CAP VALUES now
 # deliberately diverge (SH-101938): the hook path keeps 500/8000, the direct
@@ -228,26 +230,6 @@ def ensure_tables(conn):
     test compatibility during the consolidation transition.
     """
     ensure_schema(conn)
-
-
-def _has_explicit_save_signature(tags_json: str | None) -> bool:
-    """True if the stored tags indicate an explicit agent_session_end.py save.
-
-    Explicit saves always carry role:<team> (agent_session_end.py adds it from
-    AGENT_SESSION_ROLE). auto_save's own tags -- ['auto-captured'] plus optional
-    agent:/run: copied from the launcher environment -- never include a role:
-    tag, so role: is the reliable discriminator between a rich explicit save
-    and a shallow hook parse (SH-100589).
-    """
-    if not tags_json:
-        return False
-    try:
-        tags = json.loads(tags_json)
-    except Exception:
-        return False
-    if not isinstance(tags, list):
-        return False
-    return any(str(t).startswith("role:") for t in tags)
 
 
 def save_to_db(db_path, session_id, parsed, project=None, surface=None, source="session"):

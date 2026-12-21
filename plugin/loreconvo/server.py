@@ -22,10 +22,8 @@ except ModuleNotFoundError as _exc:
         sys.stderr.write(
             "ERROR: the 'mcp' package is not installed. The LoreConvo MCP "
             "server stack (mcp[cli], starlette) is in the [server] extra -- "
-            "install it with:\n"
-            "  pip install loreconvo[server]\n"
-            "or, if you are using uvx, launch with:\n"
-            "  uvx --from loreconvo[server]==<version> loreconvo\n"
+            "install the loreconvo package with that extra (see "
+            "https://pypi.org/project/loreconvo/), then restart.\n"
             "The lean core (without [server]) is intended for the Hermes "
             "memory provider and other non-MCP embeds only.\n"
         )
@@ -108,7 +106,7 @@ def _check_egg_info_conflict() -> None:
             logger.warning(
                 "stale loreconvo.egg-info detected at %s (missing PKG-INFO). "
                 "This may shadow installed metadata. "
-                "Consider deleting it or running 'pip install -e .' to update.",
+                "Consider deleting it or reinstalling the editable package to update.",
                 egg_info_path,
             )
             continue
@@ -128,7 +126,7 @@ def _check_egg_info_conflict() -> None:
                 "stale loreconvo.egg-info detected at %s. "
                 "egg-info version: %s, installed version: %s. "
                 "This may shadow installed metadata. "
-                "Consider deleting it or running 'pip install -e .' to update.",
+                "Consider deleting it or reinstalling the editable package to update.",
                 egg_info_path, egg_version, installed_version,
             )
         else:
@@ -2037,7 +2035,7 @@ def get_server_info() -> dict:
         if live_version:
             result_copy["version_from_source"] = live_version
         existing_note = result_copy.get("note", "")
-        editable_note = "Product version from install-time metadata (frozen at pip install -e); may lag actual source"
+        editable_note = "Product version from install-time metadata (frozen at editable install time); may lag actual source"
         if existing_note:
             result_copy["note"] = existing_note + "; " + editable_note
         else:
@@ -2532,7 +2530,7 @@ def _start_background_coverage_check():
     check_lance_coverage() scans every session row and opens the Lance table
     (a cold lancedb/pyarrow import in a fresh process). Run inline before
     mcp.run() it held up the first initialize response; Hermes cancels an
-    MCP connect after 60s and a cold uvx cache on a loaded machine got there.
+    MCP connect after 60s and a cold tool-runner cache on a loaded machine got there.
     The low-coverage warning is still emitted, from this thread. Failures
     are logged and never reach the transport.
     """
@@ -2568,7 +2566,7 @@ def _shutdown_on_sigterm(signum, _frame):
 
 
 def main():
-    """Entry point for uvx / console script execution."""
+    """Entry point for the uv tool runner and console script execution."""
     import argparse
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--dry-run-validate", action="store_true",

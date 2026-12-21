@@ -7,10 +7,10 @@
 #   HOOK_PYTHONPATH PYTHONPATH the hook script needs to import the package
 #
 # Mode is chosen from the generated marker $PLUGIN_ROOT/.plugin-root:
-#   marker absent                  -> legacy: uvx --from loreconvo==<.runtime-pin> (dev tree / root)
+#   marker absent                  -> legacy: uv tool runner, loreconvo==$pin from .runtime-pin (dev tree / root)
 #   marker valid                   -> plugin: the locked env prepared by setup.sh. Hooks NEVER install.
 #   marker present but not valid   -> not plugin mode, no-op (a stale marker never picks an env)
-# uv missing or env not ready: log and exit 0. NEVER falls back to uvx in plugin mode.
+# uv missing or env not ready: log and exit 0. NEVER uses the uv tool runner in plugin mode.
 
 export LORE_HOOK_LOG="${LORE_HOOK_LOG:-$HOME/.loreconvo/hook.log}"
 LORE_MARKER_NAME=".plugin-root"

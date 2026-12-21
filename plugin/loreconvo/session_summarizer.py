@@ -32,11 +32,13 @@ from pathlib import Path
 # Import _open_conn from storage_core. Try relative import first (package
 # context), fall back to absolute import (monorepo-root test context).
 try:
-    from .core.storage_core import _open_conn, redact_parsed_session, redact_for_remote
+    from .core.storage_core import (_open_conn, redact_parsed_session, redact_for_remote,
+                                    has_explicit_save_signature)
     from .core.verbatim import open_authorized_transcript
     from .core import summarizer_backends as _backends
 except ImportError:
-    from core.storage_core import _open_conn, redact_parsed_session, redact_for_remote
+    from core.storage_core import (_open_conn, redact_parsed_session, redact_for_remote,
+                                   has_explicit_save_signature)
     from core.verbatim import open_authorized_transcript
     from core import summarizer_backends as _backends
 
@@ -234,7 +236,7 @@ def _open_db(db_path: str) -> sqlite3.Connection:
 def _fetch_session(conn: sqlite3.Connection, session_id: str):
     """Return session row or None."""
     return conn.execute(
-        "SELECT id, title, summary, source, summary_source, summary_retry_count "
+        "SELECT id, title, summary, source, summary_source, summary_retry_count, tags "
         "FROM sessions WHERE id=?",
         (session_id,),
     ).fetchone()
@@ -298,9 +300,20 @@ def _update_session_with_llm_summary(conn: sqlite3.Connection,
                                       session_id: str, result: dict) -> None:
     result = redact_parsed_session(result)  # SH-105853: model output too
     existing = conn.execute(
-        "SELECT summary, project, surface FROM sessions WHERE id=?",
+        "SELECT summary, project, surface, tags FROM sessions WHERE id=?",
         (session_id,),
     ).fetchone()
+    if existing and has_explicit_save_signature(existing["tags"]):
+        # SH-108245: an explicit save landed while the API call was in flight.
+        log.info("Session %s gained an explicit agent save during the call -- "
+                 "keeping it", session_id)
+        conn.execute(
+            "UPDATE sessions SET summary_source='heuristic' "
+            "WHERE id=? AND summary_source='summary_pending'",
+            (session_id,),
+        )
+        conn.commit()
+        return
     conn.execute(
         """UPDATE sessions SET
            title=?,
@@ -414,6 +427,12 @@ def summarize_session(session_id: str, transcript_path: str = None) -> bool:
         row = _fetch_session(conn, session_id)
         if row is None:
             log.warning("Session %s not found in DB", session_id)
+            return False
+
+        # SH-108245: an explicit agent save is richer than any head-of-transcript
+        # summary; skip before claiming a cap slot or touching any state.
+        if has_explicit_save_signature(row["tags"]):
+            log.info("Session %s has an explicit agent save -- skipping", session_id)
             return False
 
         current_source = row["summary_source"] or "heuristic"

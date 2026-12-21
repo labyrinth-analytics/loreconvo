@@ -7,7 +7,7 @@ Your memory follows your identity, not your tool — with your consent.
 
 LoreConvo is the only AI memory that carries your context across Claude Code, Cowork, Codex, Cursor, and Hermes Agent. One install, one memory, everywhere you code.
 
-> Install directly from Claude Code's plugin marketplace, or via PyPI: `uvx --from loreconvo[server] loreconvo`
+> Install directly from Claude Code's plugin marketplace, or from PyPI (https://pypi.org/project/loreconvo/). LoreConvo needs uv; see https://docs.astral.sh/uv/getting-started/installation/
 
 ## Why LoreConvo?
 
