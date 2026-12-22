@@ -52,7 +52,8 @@
   shared core with the MCP tools. `FALLBACK_CONTRACT.md` updated.
 - SH-108609: verbatim surface registry (`core/verbatim.SURFACES`,
   `describe_surfaces()`); Codex streaming reader; Antigravity WAL snapshot
-  reader; `capture_for_external` (reject log, FormatDrift, exact-id binding)
+  reader (shipped OFF: `ANTIGRAVITY_STEP_ROLES` is empty until the SH-108609 T4
+  step-role spike, so no Antigravity text is captured in 0.13.1); `capture_for_external` (reject log, FormatDrift, exact-id binding)
   wired into MCP `save_session`, CLI save, fallback script and SessionEnd hook.
   `save_session` docstring and MCP instructions generated from the registry.
 - SH-108211: trust-layer recall plumbing after epoch identity (SH-108208) in

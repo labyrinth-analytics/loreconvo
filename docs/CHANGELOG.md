@@ -25,10 +25,12 @@ What changed in each release, written for users (not developers).
   sends no information about you. It runs in the background, so it never slows
   startup. To turn it off, set `LORECONVO_DISABLE_UPDATE_CHECK=1`. INSTALL.md,
   "Update check", has the details.
-- Verbatim capture now works for Codex and Antigravity sessions, through the
-  MCP tools, the CLI, the session hooks and the fallback script alike. Each
-  path stores the same records and reports the same reason when a transcript
-  cannot be read.
+- Conversation text is now captured for Codex sessions too. When you save a
+  session from inside Codex, LoreConvo reads that Codex conversation and stores
+  its text, through the MCP tools, the CLI, the session hooks and the fallback
+  script alike; `verbatim backfill` can add it for Codex sessions saved
+  earlier. Antigravity capture is not switched on yet and will follow in a
+  later release.
 - The fallback script can now update a saved session in place, delete a
   session, link sessions to LoreDocs documents, and run the correcting-dream
   pass, matching the MCP tools.
