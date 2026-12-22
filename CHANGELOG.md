@@ -1,6 +1,6 @@
 # LoreConvo Changelog
 
-## Unreleased
+## v0.13.1 (2026-12-21)
 
 ### Changed
 
@@ -24,11 +24,41 @@
   summarizes with the implicit default `anthropic` / `claude-haiku-4-5-20251001`,
   now with a `DEPRECATED` line in `summarizer.log` on every run and in
   `--check`. That default ends in a later release, no earlier than 90 days
-  after this one (date to be written here when this release date is fixed).
+  after this one (no earlier than 2027-03-21).
   `summarizer` is now a reserved backend id.
+
+- SH-108040: `ollama-local` built-in default model `llama3.1` -> `gemma4`
+  (tested in WG-34 run 5); README/INSTALL name it and the override.
+- SH-108437: incremental Lance rebuild. Vectors are reused by content hash;
+  phase timings recorded; embedding uses all cores. New `rebuild_timing` tool.
+- SH-107711: `LORE_REVOCATION_REFRESH` opt-out removed from the licence
+  revocation refresh (canonical module and generated copies); the refresh
+  always runs, fail-open.
+- SH-108962: shipped text and `_bootstrap.py` remedies use version-pinned
+  install commands; mutation-tested shipped-text check added.
+- SH-108517: `src/core/database.py` split into `db_graph.py`,
+  `db_memory_items.py`, `db_portability.py`, `db_semantic.py` and
+  `storage_core.py` (re-exported) for the 256 KB directory limit.
+- SH-108964: transitive `filelock` bumped in `uv.lock` (pip-audit).
 
 ### Added
 
+- SH-108299 / SH-108896: correcting-dream pass (`core/correcting_dream.py`):
+  MCP `run_correcting_dream`, `list_dream_proposals`,
+  `resolve_dream_proposal`; matching CLI and fallback-script commands. Dry run
+  default; real run capped at 10 requests / 120 s.
+- SH-108896: fallback-script parity: `update_session` in place, delete,
+  LoreDocs doc cross-linking (`core/loredocs_bridge.py`), correcting dream;
+  shared core with the MCP tools. `FALLBACK_CONTRACT.md` updated.
+- SH-108609: verbatim surface registry (`core/verbatim.SURFACES`,
+  `describe_surfaces()`); Codex streaming reader; Antigravity WAL snapshot
+  reader; `capture_for_external` (reject log, FormatDrift, exact-id binding)
+  wired into MCP `save_session`, CLI save, fallback script and SessionEnd hook.
+  `save_session` docstring and MCP instructions generated from the registry.
+- SH-108211: trust-layer recall plumbing after epoch identity (SH-108208) in
+  hooks and the Hermes integration.
+- SH-107901: Antigravity plugin bundle (`antigravity/`), version stamped by
+  `sync_version_surfaces`.
 - SH-108123: startup update check. `src/update_check.py` makes one GET to the
   PyPI JSON API (`urllib`, User-Agent `loreconvo-update-check`, no query params
   or identifiers) on a daemon thread, caches the result in-process, and writes
@@ -39,6 +69,17 @@
 
 ### Fixed
 
+- SH-108124: summarizer overlay `extra_body` accepts validated `think` and
+  `options.num_ctx`.
+- SH-108245: briefing-only agent saves no longer overwrite a stored summary
+  (shared `has_explicit_save_signature` predicate in the summarizer guard and
+  the save path).
+- SH-108129: secret redaction matches `ASIA`-prefixed AWS STS key IDs.
+- SH-108220: `decision_statuses_for` maps a session that postdates every
+  closed epoch to the retired latest row instead of showing the decision.
+- SH-108221: the `valid_from <= valid_until` invariant is enforced by
+  `memory_validity.validate_validity_window` (SQLite cannot add the
+  cross-column CHECK to migrated tables).
 - SH-108039: the built-in `ollama-local` summarizer no longer times out on long
   transcripts. Its timeout is now 600 s (was 120 s), and it sends
   `reasoning_effort: none`, `think: false` and `num_ctx: 32768` so the model

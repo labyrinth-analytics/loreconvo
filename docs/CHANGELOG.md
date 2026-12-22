@@ -4,7 +4,7 @@ What changed in each release, written for users (not developers).
 
 ---
 
-## Unreleased
+## v0.13.1 (2026-12-21)
 
 ### Added
 
@@ -25,6 +25,50 @@ What changed in each release, written for users (not developers).
   sends no information about you. It runs in the background, so it never slows
   startup. To turn it off, set `LORECONVO_DISABLE_UPDATE_CHECK=1`. INSTALL.md,
   "Update check", has the details.
+- Verbatim capture now works for Codex and Antigravity sessions, through the
+  MCP tools, the CLI, the session hooks and the fallback script alike. Each
+  path stores the same records and reports the same reason when a transcript
+  cannot be read.
+- The fallback script can now update a saved session in place, delete a
+  session, link sessions to LoreDocs documents, and run the correcting-dream
+  pass, matching the MCP tools.
+
+### Changed
+
+- Summaries need an explicit provider and model. Set
+  `LORECONVO_SUMMARIZER_API_TYPE` (`anthropic`, `openai`, `openrouter`,
+  `ollama` or `openai-compatible`) and `LORECONVO_SUMMARIZER_MODEL`, plus a key
+  where the provider needs one. A partial or conflicting setting sends nothing.
+  If you only set `LORECONVO_ANTHROPIC_API_KEY`, summaries keep working as
+  before but log a deprecation warning; that fallback ends no earlier than
+  2027-03-21. INSTALL.md, "Choosing a summarizer provider", has the details.
+- Hermes users: each Hermes profile now gets its own session store by
+  default. Your existing sessions are not deleted. To keep using the shared
+  store, set `LORECONVO_HERMES_SHARED_STORE=1`, or follow "Migrating from the
+  shared store" in INSTALL.md.
+- The built-in local summarizer (`ollama-local`) now uses the `gemma4` model by
+  default. Run `ollama pull gemma4` first, or set your own model.
+- Rebuilding the semantic search index is now incremental: unchanged sessions
+  are reused instead of re-embedded, so large stores rebuild much faster and
+  finish completely.
+- The licence check for revoked Pro keys now always runs at startup. The
+  `LORE_REVOCATION_REFRESH` setting is no longer read.
+- Install and troubleshooting commands shown by LoreConvo now name an exact
+  version instead of installing whatever is newest.
+
+### Fixed
+
+- The local summarizer no longer times out on long sessions, and custom
+  summarizer backends can now turn model thinking off and set the context
+  size.
+- Summaries are no longer cut off part way through. A reply that hits the
+  length limit is rejected and the original text is kept instead.
+- A save made by an agent briefing can no longer overwrite a session's real
+  summary with a briefing-only one.
+- Secret redaction now catches temporary AWS access key IDs (the `ASIA`
+  prefix) as well as permanent ones.
+- Recall now correctly hides a decision that was later replaced, even when
+  newer sessions mention it.
 
 ## v0.13.0 (2026-11-27)
 

@@ -1,8 +1,8 @@
 name: loreconvo
-version: "0.13.0"
+version: "0.13.1"
 description: "LoreConvo — cross-surface persistent session memory with search, recall, and structured memory items. Hermes memory is stored by default in a per-profile database at <hermes_home>/loreconvo/sessions.db. To opt in to the shared ~/.loreconvo/sessions.db used by Claude Code and other LoreConvo clients, set LORECONVO_HERMES_SHARED_STORE=1 in ~/.hermes/.env."
 python_dependencies:
-  - "loreconvo==0.13.0"
+  - "loreconvo==0.13.1"
 requires_env:
   - name: LORECONVO_HERMES_PROJECT
     description: "Default project name for LoreConvo sessions created by Hermes (optional; press Enter to skip, defaults to 'hermes')"

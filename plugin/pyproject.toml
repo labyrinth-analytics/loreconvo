@@ -1,6 +1,6 @@
 [project]
 name = "loreconvo-plugin"
-version = "0.13.0"
+version = "0.13.1"
 requires-python = ">=3.11,<3.15"
 dependencies = [
     "click==8.5.1",

@@ -3,7 +3,7 @@
   "name": "loreconvo",
   "displayName": "LoreConvo",
   "description": "Cross-session memory for your AI agent. Saves decisions, artifacts, and open questions locally, then recalls them in any future session.",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Labyrinth Analytics Consulting",

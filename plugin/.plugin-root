@@ -1,8 +1,8 @@
 {
-  "lock_sha256": "31760e81ef72586522e2a9fe59e5d8b21ad0c192ebd017f36c63d52c01c0b1ba",
+  "lock_sha256": "070d77bb5f0022cd168556c05812850a9703e037f99d206737c52eb7c85a1267",
   "product": "loreconvo",
   "schema_version": 1,
-  "source_commit": "98bd64932a131f72c04d48d89ba420dd9e6a541b",
+  "source_commit": "cfdb1a5969333b18f973c27ea357e91ee1db9bc7",
   "supported_targets": [
     {
       "label": "macOS arm64 >=14.0",
@@ -77,5 +77,5 @@
       "python": "3.14"
     }
   ],
-  "version": "0.13.0"
+  "version": "0.13.1"
 }

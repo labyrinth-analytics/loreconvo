@@ -1,4 +1,4 @@
-# LoreConvo v0.13.0
+# LoreConvo v0.13.1
 
 [![LoreConvo MCP server](https://mcprush.com/badge/loreconvo-mcp/card.svg)](https://mcprush.com/to/loreconvo-mcp?ref=badge)
 [![labyrinth-analytics/loreconvo MCP server](https://glama.ai/mcp/servers/labyrinth-analytics/loreconvo/badges/score.svg)](https://glama.ai/mcp/servers/labyrinth-analytics/loreconvo)
@@ -477,65 +477,71 @@ The script auto-discovers the database at `~/.loreconvo/sessions.db` (or pass `-
 
 <!-- WHATS_NEW:START -->
 
-## v0.13.0 (2026-11-27)
+## v0.13.1 (2026-12-21)
 
 ### Added
 
-- New `get_retrieval_health` tool, with a matching `--health` option on the
-  fallback script, checks that search can find what you saved. It works
-  offline and changes nothing. Free covers keyword search; Pro can also check
-  semantic search.
-- Open questions you record in a session are now tracked. Once you mark one
-  answered or won't-answer, it stops showing up when you recall context
-  (ask for resolved questions to see them again). LoreConvo can also point
-  out questions that a later session seems to have settled. A backfill
-  command, which starts as a dry run, brings in questions from sessions you
-  saved before this release.
-- Pro: choose which provider writes background session summaries. Anthropic
-  stays the default. You can also use a local Ollama model or your own
-  OpenAI-compatible endpoint. A configuration that is wrong or incomplete
-  sends nothing and never falls back to another provider. INSTALL.md,
-  "Choosing a summarizer provider", explains the setup.
-  The built-in `ollama-local` backend (`LORECONVO_SUMMARIZER_BACKEND=ollama-local`)
-  uses the model `gemma4`; run `ollama pull gemma4` first. To use a different
-  local model, set `LORECONVO_SUMMARIZER_API_TYPE=ollama` and
-  `LORECONVO_SUMMARIZER_MODEL=<model>` (see INSTALL.md, "Choosing a summarizer
-  provider"). That simple-config path does not send the built-in's think-off and
-  `num_ctx` settings, so pick a non-thinking model.
-- Pro license keys can now be revoked. Every release includes the current
-  revocation list, so a revoked key stops working once you install a release
-  that lists it. When the server starts, LoreConvo also
-  downloads a small public revocation list from
-  labyrinthanalyticsconsulting.com in the background, at most once a day.
-  Nothing about you, your license or your sessions is sent. This check is a
-  fixed part of license validation and cannot be switched off in settings; if
-  the file cannot be reached, nothing changes and LoreConvo keeps working.
-- If an older setup saved sessions with a surface name LoreConvo no longer
-  accepts, a one-time migration script can convert them. It starts as a dry
-  run and takes a verified backup before it changes anything.
+- Pro: a correcting-dream pass checks your open decisions and open questions
+  against sessions saved later. It suggests which ones were reversed, answered,
+  dropped or duplicated, and quotes the session text behind each suggestion.
+  Nothing changes until you apply a suggestion. Dry run is the default and makes
+  no request. A real run sends session excerpts to the summarizer backend you
+  configured, using your key. Runs are limited to 10 requests and 120 seconds,
+  and the cost is not capped. Listing and dismissing or applying suggestions
+  work on every tier. The MCP tools are `run_correcting_dream`,
+  `list_dream_proposals` and `resolve_dream_proposal`; the CLI commands are
+  `run-correcting-dream`, `list-dream-proposals` and `resolve-dream-proposal`.
+  See the README section "Correcting-dream pass" and the CLI reference.
+- LoreConvo now checks once at startup whether a newer version has been
+  released. If one has, it writes a single line to the server log that shows
+  how to update your version pin. The check is a plain request to PyPI and
+  sends no information about you. It runs in the background, so it never slows
+  startup. To turn it off, set `LORECONVO_DISABLE_UPDATE_CHECK=1`. INSTALL.md,
+  "Update check", has the details.
+- Verbatim capture now works for Codex and Antigravity sessions, through the
+  MCP tools, the CLI, the session hooks and the fallback script alike. Each
+  path stores the same records and reports the same reason when a transcript
+  cannot be read.
+- The fallback script can now update a saved session in place, delete a
+  session, link sessions to LoreDocs documents, and run the correcting-dream
+  pass, matching the MCP tools.
 
 ### Changed
 
-- `save_session` and `update_session` now accept only the surface values
-  `code`, `chat` and `cowork`. Any other value returns an error straight away
-  instead of being saved.
+- Summaries need an explicit provider and model. Set
+  `LORECONVO_SUMMARIZER_API_TYPE` (`anthropic`, `openai`, `openrouter`,
+  `ollama` or `openai-compatible`) and `LORECONVO_SUMMARIZER_MODEL`, plus a key
+  where the provider needs one. A partial or conflicting setting sends nothing.
+  If you only set `LORECONVO_ANTHROPIC_API_KEY`, summaries keep working as
+  before but log a deprecation warning; that fallback ends no earlier than
+  2027-03-21. INSTALL.md, "Choosing a summarizer provider", has the details.
+- Hermes users: each Hermes profile now gets its own session store by
+  default. Your existing sessions are not deleted. To keep using the shared
+  store, set `LORECONVO_HERMES_SHARED_STORE=1`, or follow "Migrating from the
+  shared store" in INSTALL.md.
+- The built-in local summarizer (`ollama-local`) now uses the `gemma4` model by
+  default. Run `ollama pull gemma4` first, or set your own model.
+- Rebuilding the semantic search index is now incremental: unchanged sessions
+  are reused instead of re-embedded, so large stores rebuild much faster and
+  finish completely.
+- The licence check for revoked Pro keys now always runs at startup. The
+  `LORE_REVOCATION_REFRESH` setting is no longer read.
+- Install and troubleshooting commands shown by LoreConvo now name an exact
+  version instead of installing whatever is newest.
 
 ### Fixed
 
-- Lore Pro license keys that were pasted or printed into a session are now
-  redacted before they are stored. To clean up keys saved before this
-  release, run `loreconvo-scan-secrets` (it starts as a dry run).
-- The Anthropic memory export now matches Anthropic's current Managed Agents
-  memory format.
-- Asking `consolidate_memories` for a mode that isn't available now returns a
-  clear error instead of quietly running a different mode.
-- Text from the summarizer is cleaned of hidden control and formatting
-  characters, and conversation excerpts are redacted before they are sent for
-  summarizing.
-- Summaries from reasoning models are read correctly, and a model that runs
-  out of budget before writing a summary is now reported.
-- The health check no longer leaves extra database files next to an idle
-  store.
+- The local summarizer no longer times out on long sessions, and custom
+  summarizer backends can now turn model thinking off and set the context
+  size.
+- Summaries are no longer cut off part way through. A reply that hits the
+  length limit is rejected and the original text is kept instead.
+- A save made by an agent briefing can no longer overwrite a session's real
+  summary with a briefing-only one.
+- Secret redaction now catches temporary AWS access key IDs (the `ASIA`
+  prefix) as well as permanent ones.
+- Recall now correctly hides a decision that was later replaced, even when
+  newer sessions mention it.
 
 <!-- WHATS_NEW:END -->
 
