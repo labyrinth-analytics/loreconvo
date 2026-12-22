@@ -177,6 +177,40 @@ Restart Codex after saving the file. LoreConvo MCP tools will be available in th
 
 ---
 
+## Connecting to Antigravity
+
+**Option A: plugin bundle (recommended).** The LoreConvo repository includes an
+Antigravity plugin in `antigravity/`. From a clone of the repository:
+
+```
+agy plugin install ./antigravity
+```
+
+**Option B: MCP config.** Add LoreConvo to `~/.gemini/config/mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "loreconvo": {
+      "command": "uvx",
+      "args": ["--from", "loreconvo[server]==0.13.1", "loreconvo"],
+      "env": { "LORECONVO_PRO": "<your Pro key, or omit for Free>" }
+    }
+  }
+}
+```
+
+After either option, fully quit Antigravity (Cmd+Q), reopen it and start a new
+conversation; an open conversation keeps the old server. Then ask the agent to
+call `get_server_info` and check the version.
+
+Grant two permissions in Settings -> General -> Advanced -> Tool permissions:
+MCP tools `loreconvo/*`, and file reads for `/Users/<you>/.loreconvo` only. Do
+not allow reads of other tools' config folders (`.claude`, `.cursor`), which
+can hold API keys. `antigravity/README.md` has the details.
+
+---
+
 ## Connecting to Hermes Agent
 
 LoreConvo is listed in the Hermes plugin catalog and can be installed with one command. You can also connect LoreConvo as an MCP server if you prefer the MCP approach.
@@ -1001,8 +1035,12 @@ redacted content from the semantic search index.
 ## Conversation text (v0.12.0+)
 
 LoreConvo stores the text of your conversations (your messages and the
-assistant's text replies) in the local database for sessions captured by the
-Claude Code hooks, so search can find details a summary leaves out. Tool
+assistant's text replies) in the local database, so search can find details a
+summary leaves out. Text is captured for sessions recorded by the Claude Code
+and Cowork hooks and, from v0.13.1, for sessions saved from inside Codex: Codex
+passes its thread id (`CODEX_THREAD_ID`) with the save, and LoreConvo reads that
+conversation from `~/.codex/sessions`. Cursor, Hermes and Antigravity sessions
+are stored as summaries only for now. Tool
 calls, tool results, shell/slash-command output, the assistant's thinking and
 system reminders are excluded. The text stays on your machine; team export, import and the
 Anthropic export do not include it. Known secret formats (API keys, tokens,

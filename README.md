@@ -13,7 +13,7 @@ LoreConvo is the only AI memory that carries your context across Claude Code, Co
 
 ### Works wherever you work
 
-LoreConvo works across Claude Code, Cowork, Cursor, Codex, and Hermes -- the same memory
+LoreConvo works across Claude Code, Cowork, Cursor, Codex, Antigravity, and Hermes -- the same memory
 layer, no matter which client you reach for. When you switch mid-project, your
 context travels with you automatically.
 
@@ -48,8 +48,10 @@ Together these give Claude a structured, searchable record of your project's his
 
 Starting with version 0.12.0, LoreConvo also stores the text of your
 conversations (what you typed and what the assistant replied) in the local
-database, for sessions captured by the Claude Code hooks, so search can find
-details a summary leaves out.
+database, so search can find details a summary leaves out. Text is captured for
+sessions recorded by the Claude Code and Cowork hooks and, from version 0.13.1,
+for sessions you save from inside Codex. Cursor, Hermes and Antigravity
+sessions are saved as summaries only for now.
 
 - **What is not stored:** tool calls, tool results, shell/slash-command
   output, the assistant's thinking and system reminders are excluded. Only
@@ -469,7 +471,21 @@ python scripts/save_to_loreconvo.py --read --surface code --limit 3
 
 # Search sessions
 python scripts/save_to_loreconvo.py --search "tax pipeline"
+
+# Update a saved session in place, or delete one
+python scripts/save_to_loreconvo.py --update-session <session-id> --summary "Revised summary"
+python scripts/save_to_loreconvo.py --delete-session <session-id> --confirm
+
+# Link a session to a LoreDocs document, and list a session's links
+python scripts/save_to_loreconvo.py --session-link-doc <session-id> --doc-id <doc-id> --vault-id <vault-id>
+python scripts/save_to_loreconvo.py --docs-for-session <session-id>
+
+# Correcting-dream pass (Pro): dry run by default (add --execute to run), then list proposals
+python scripts/save_to_loreconvo.py --run-correcting-dream --project <project>
+python scripts/save_to_loreconvo.py --list-dream-proposals --project <project>
 ```
+
+Run `python scripts/save_to_loreconvo.py --help` for every option.
 
 The script auto-discovers the database at `~/.loreconvo/sessions.db` (or pass `--db-path` explicitly). It generates proper UUIDs and writes the same schema as the MCP `save_session` tool.
 
@@ -498,10 +514,12 @@ The script auto-discovers the database at `~/.loreconvo/sessions.db` (or pass `-
   sends no information about you. It runs in the background, so it never slows
   startup. To turn it off, set `LORECONVO_DISABLE_UPDATE_CHECK=1`. INSTALL.md,
   "Update check", has the details.
-- Verbatim capture now works for Codex and Antigravity sessions, through the
-  MCP tools, the CLI, the session hooks and the fallback script alike. Each
-  path stores the same records and reports the same reason when a transcript
-  cannot be read.
+- Conversation text is now captured for Codex sessions too. When you save a
+  session from inside Codex, LoreConvo reads that Codex conversation and stores
+  its text, through the MCP tools, the CLI, the session hooks and the fallback
+  script alike; `verbatim backfill` can add it for Codex sessions saved
+  earlier. Antigravity capture is not switched on yet and will follow in a
+  later release.
 - The fallback script can now update a saved session in place, delete a
   session, link sessions to LoreDocs documents, and run the correcting-dream
   pass, matching the MCP tools.
