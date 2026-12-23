@@ -17,7 +17,7 @@
         "${CLAUDE_PLUGIN_ROOT}/server.py"
       ],
       "env": {
-        "LORECONVO_PRO": "",
+        "LORECONVO_PRO": "${user_config.pro_license_key}",
         "PYTHONPATH": "",
         "PYTHONHOME": ""
       }
