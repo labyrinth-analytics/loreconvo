@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .credentials import summarizer_key
+
 
 _VALID_TIERS = {"free", "pro"}
 
@@ -32,7 +34,7 @@ def get_summarizer_api_key() -> str:
         backend = get_active_backend()
     except BackendConfigError:
         return ""
-    return os.environ.get(backend.key_env, "")
+    return summarizer_key(backend.key_env)
 
 
 def get_anthropic_capture_key() -> str:
@@ -43,7 +45,7 @@ def get_anthropic_capture_key() -> str:
     backend's key, so a non-Anthropic summarizer key can never be sent to
     Anthropic (SH-107043 wire-boundary invariant).
     """
-    return os.environ.get(SUMMARIZER_API_KEY_ENV, "")
+    return summarizer_key(SUMMARIZER_API_KEY_ENV)
 
 
 def _locked_config_update(

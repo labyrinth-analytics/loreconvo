@@ -78,6 +78,13 @@
       "description": "Optional. Paste your LoreConvo Pro license key to unlock Pro features. Leave empty to keep the Free tier.",
       "sensitive": true,
       "required": false
+    },
+    "summarizer_api_key": {
+      "type": "string",
+      "title": "Summarizer API key",
+      "description": "Optional. Anthropic API key used for LLM session summaries. Leave empty to keep summaries off and all data local.",
+      "sensitive": true,
+      "required": false
     }
   }
 }

@@ -18,6 +18,7 @@
       ],
       "env": {
         "LORECONVO_PRO": "${user_config.pro_license_key}",
+        "CLAUDE_PLUGIN_OPTION_SUMMARIZER_API_KEY": "${user_config.summarizer_api_key}",
         "PYTHONPATH": "",
         "PYTHONHOME": ""
       }

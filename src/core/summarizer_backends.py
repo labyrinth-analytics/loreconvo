@@ -42,6 +42,7 @@ import urllib.request
 from pathlib import Path
 
 from .config import SUMMARIZER_API_KEY_ENV
+from .credentials import summarizer_key
 
 PROTOCOL_ANTHROPIC = "anthropic-messages"
 PROTOCOL_OPENAI = "openai-chat"
@@ -404,7 +405,7 @@ def _simple_backend(section):
     api_type = _simple_value(section, SIMPLE_ENV_API_TYPE, "api_type")
     model = _simple_value(section, SIMPLE_ENV_MODEL, "model")
     base_url = _simple_value(section, SIMPLE_ENV_BASE_URL, "base_url")
-    has_key = bool(os.environ.get(SIMPLE_ENV_API_KEY, "").strip())
+    has_key = bool(summarizer_key(SIMPLE_ENV_API_KEY).strip())
     if not (api_type or model or base_url or has_key):
         return None
     backend_set = (os.environ.get(BACKEND_ENV, "").strip()
@@ -443,7 +444,7 @@ def resolve_active_backend(config_path=None):
         return simple, SOURCE_SIMPLE
     explicit = bool(os.environ.get(BACKEND_ENV, "").strip()) or section.get("backend") is not None
     if not explicit:
-        if not os.environ.get(LEGACY_KEY_ENV, ""):
+        if not summarizer_key(LEGACY_KEY_ENV):
             return BUILTIN_BACKENDS[DEFAULT_BACKEND_ID], SOURCE_UNCONFIGURED
         if LEGACY_IMPLICIT_DEFAULT_REMOVED:
             raise BackendConfigError("summarizer provider and model not chosen")
@@ -473,7 +474,7 @@ def get_active_backend(config_path=None):
 
 def get_api_key(backend):
     """The active backend's key from the environment only; '' when unset."""
-    return os.environ.get(backend.key_env, "")
+    return summarizer_key(backend.key_env)
 
 
 def summarizer_configured(config_path=None):
@@ -753,7 +754,7 @@ def main(argv=None):
     print(f"protocol: {backend.protocol}")
     print(f"host: {backend.host}")
     print(f"model: {backend.model}")
-    if os.environ.get(backend.key_env):
+    if summarizer_key(backend.key_env):
         key_state, rc = "SET", 0
     elif backend.key_optional:
         key_state, rc = "unset (optional for this backend)", 0

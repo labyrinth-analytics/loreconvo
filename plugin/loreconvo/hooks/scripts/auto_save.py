@@ -475,10 +475,9 @@ def summarizer_configured():
     try:
         from loreconvo.core.summarizer_backends import summarizer_configured as _gate
     except ImportError:
-        # Older installed build without the registry: its summarizer only
-        # knows the fixed Anthropic key, so gate on that one.
-        from loreconvo.core.config import SUMMARIZER_API_KEY_ENV
-        return bool(os.environ.get(SUMMARIZER_API_KEY_ENV))
+        # Older installed build without the registry (SH-109188): this hook no
+        # longer reads a key variable itself, so no dispatch from such a build.
+        return False
     return _gate()
 
 
