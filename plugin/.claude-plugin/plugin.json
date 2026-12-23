@@ -70,5 +70,14 @@
         ]
       }
     ]
+  },
+  "userConfig": {
+    "pro_license_key": {
+      "type": "string",
+      "title": "LoreConvo Pro license key",
+      "description": "Optional. Paste your LoreConvo Pro license key to unlock Pro features. Leave empty to keep the Free tier.",
+      "sensitive": true,
+      "required": false
+    }
   }
 }
