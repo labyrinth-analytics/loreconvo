@@ -19,6 +19,9 @@
       "env": {
         "LORECONVO_PRO": "${user_config.pro_license_key}",
         "CLAUDE_PLUGIN_OPTION_SUMMARIZER_API_KEY": "${user_config.summarizer_api_key}",
+        "CLAUDE_PLUGIN_OPTION_SUMMARIZER_API_TYPE": "${user_config.summarizer_api_type}",
+        "CLAUDE_PLUGIN_OPTION_SUMMARIZER_MODEL": "${user_config.summarizer_model}",
+        "CLAUDE_PLUGIN_OPTION_SUMMARIZER_BASE_URL": "${user_config.summarizer_base_url}",
         "PYTHONPATH": "",
         "PYTHONHOME": ""
       }

@@ -82,8 +82,29 @@
     "summarizer_api_key": {
       "type": "string",
       "title": "Summarizer API key",
-      "description": "Optional. Anthropic API key used for LLM session summaries. Leave empty to keep summaries off and all data local.",
+      "description": "Optional. API key for the provider named in Summarizer provider. Leave empty to keep summaries off and all data local.",
       "sensitive": true,
+      "required": false
+    },
+    "summarizer_api_type": {
+      "type": "string",
+      "title": "Summarizer provider",
+      "description": "Optional. One of: anthropic, openai, openrouter, ollama, openai-compatible. Required, together with Summarizer model, for LLM session summaries.",
+      "sensitive": false,
+      "required": false
+    },
+    "summarizer_model": {
+      "type": "string",
+      "title": "Summarizer model",
+      "description": "Optional. Model name at the chosen provider.",
+      "sensitive": false,
+      "required": false
+    },
+    "summarizer_base_url": {
+      "type": "string",
+      "title": "Summarizer base URL",
+      "description": "Optional. Only for provider openai-compatible. Your API key is sent to this address; use only a provider you trust.",
+      "sensitive": false,
       "required": false
     }
   }

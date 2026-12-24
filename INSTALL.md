@@ -649,6 +649,14 @@ python -m loreconvo.core.summarizer_backends --check
 
 The output includes `source: simple-config`.
 
+**Claude plugin install (SH-109288):** the plugin reads none of the variables above from your shell. Set
+four plugin settings instead: *Summarizer provider* (`summarizer_api_type`), *Summarizer model*
+(`summarizer_model`), *Summarizer base URL* (`summarizer_base_url`, `openai-compatible` only; your key is sent
+to this address, so use only a provider you trust) and *Summarizer API key* (`summarizer_api_key`, stored as
+a secret). The key setting is used only for the provider you name, never for the legacy Anthropic variable.
+**Upgrading:** if you previously set only the API key, summaries stop until you choose a provider and model;
+`python -m loreconvo.core.summarizer_backends --check` prints `summarizer_api_key: SET but provider not chosen`.
+
 **Deprecation notice:** setting only `LORECONVO_ANTHROPIC_API_KEY` still summarizes with `anthropic` /
 `claude-haiku-4-5-20251001` for now, but that implicit default is deprecated. Every summarizer run logs
 a `DEPRECATED` line to `summarizer.log`, and `--check` prints it (`source: legacy-implicit-default`).

@@ -42,7 +42,7 @@ import urllib.request
 from pathlib import Path
 
 from .config import SUMMARIZER_API_KEY_ENV
-from .credentials import summarizer_key
+from .credentials import summarizer_key, summarizer_setting
 
 PROTOCOL_ANTHROPIC = "anthropic-messages"
 PROTOCOL_OPENAI = "openai-chat"
@@ -388,7 +388,10 @@ def resolve_backend_id(section):
 def _simple_value(section, env_name, key):
     """env wins over config.json; '' when absent. A present non-string config
     value is an error, never 'missing' (fail closed)."""
-    env_value = os.environ.get(env_name, "").strip()
+    try:
+        env_value = summarizer_setting(env_name).strip()
+    except ValueError:
+        raise BackendConfigError(f"summarizer setting for {key} is malformed") from None
     if env_value:
         return env_value
     if key not in section:
@@ -745,6 +748,9 @@ def main(argv=None):
         backend, source = resolve_active_backend(args.config)
     except BackendConfigError as exc:
         print(f"backend: INVALID -- {exc}")
+        if (summarizer_key(SIMPLE_ENV_API_KEY).strip()
+                and "api_type not chosen" in str(exc)):
+            print("summarizer_api_key: SET but provider not chosen")
         print("summarization will be skipped (fail closed); no request was made")
         return 1
     print(f"source: {source}")

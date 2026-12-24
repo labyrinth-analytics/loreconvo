@@ -1,5 +1,17 @@
 # LoreConvo Changelog
 
+## Unreleased
+
+### Changed
+
+- SH-109288: the Claude plugin gains three non-secret settings
+  (`summarizer_api_type`, `summarizer_model`, `summarizer_base_url`) beside
+  `summarizer_api_key`, feeding the explicit provider+model summarizer config.
+  The key setting now feeds only `LORECONVO_SUMMARIZER_API_KEY`, never the
+  legacy Anthropic variable. UPGRADE NOTE: plugin users who set only the API
+  key get no summaries until they choose a provider and model (`--check` and
+  `summarizer.log` name the fix). See INSTALL.md.
+
 ## v0.13.1 (2026-12-21)
 
 ### Changed
