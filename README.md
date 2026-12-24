@@ -542,8 +542,8 @@ The script auto-discovers the database at `~/.loreconvo/sessions.db` (or pass `-
 - Rebuilding the semantic search index is now incremental: unchanged sessions
   are reused instead of re-embedded, so large stores rebuild much faster and
   finish completely.
-- The licence check for revoked Pro keys now always runs at startup. The
-  `LORE_REVOCATION_REFRESH` setting is no longer read.
+- The licence check for revoked Pro keys now always runs at startup; the
+  old setting that switched it off is no longer read.
 - Install and troubleshooting commands shown by LoreConvo now name an exact
   version instead of installing whatever is newest.
 
