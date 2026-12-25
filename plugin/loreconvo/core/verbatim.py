@@ -976,17 +976,24 @@ def _capture_for_external(conn, session_id, surface, external_session_id,
 
 _SNIPPET_MATCH_START = "\x01"
 _SNIPPET_MATCH_END = "\x02"
+_FTS_SNIPPET_MAX_TOKENS = 64
 
 
 def search_chunks(conn, fts_query, limit, passages_per_session=3,
-                  session_filter_sql="", session_filter_params=()):
+                  session_filter_sql="", session_filter_params=(),
+                  snippet_tokens=48, max_chars=300):
     """Keyword search over stored text, grouped by session, best first.
 
     fts_query is an already-sanitized FTS5 MATCH expression. Each result is
     {"session_id", "rank", "passages"}; rank is the session's best BM25
     score (more negative is better) and passages are snippets around the
-    match, at most passages_per_session each. Passages are trimmed to 300
-    characters around the match, identical adjacent passages are
+    match, at most passages_per_session each. Passages are windows of
+    snippet_tokens tokens (default 48) trimmed to max_chars characters
+    (default 300) around the match. FTS5 snippet() accepts at most 64
+    tokens, so a larger snippet_tokens selects the full chunk text and
+    builds the window in Python (_window_passage). All three size
+    parameters must be positive ints (ValueError otherwise). Passages are
+    trimmed around the match, identical adjacent passages are
     de-duplicated, and rows are ordered by FTS rank with seq as the
     tie-break (SH-106569).
 
@@ -994,6 +1001,16 @@ def search_chunks(conn, fts_query, limit, passages_per_session=3,
     table aliased s. It is applied inside the query, before the row limit,
     so filtered-out sessions cannot crowd out matching ones (SH-106804).
     """
+    for name, value in (("passages_per_session", passages_per_session),
+                        ("snippet_tokens", snippet_tokens),
+                        ("max_chars", max_chars)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError("%s must be a positive int" % name)
+    if snippet_tokens <= _FTS_SNIPPET_MAX_TOKENS:
+        passage_sql = ("snippet(session_chunks_fts, 0, ?, ?, ' ... ', %d)"
+                       % snippet_tokens)
+    else:
+        passage_sql = "highlight(session_chunks_fts, 0, ?, ?)"
     filter_clause = ""
     if session_filter_sql:
         filter_clause = (" AND c.session_id IN (SELECT s.id FROM sessions s "
@@ -1002,7 +1019,7 @@ def search_chunks(conn, fts_query, limit, passages_per_session=3,
         """SELECT c.session_id AS session_id,
                   bm25(session_chunks_fts) AS rank,
                   c.seq AS seq,
-                  snippet(session_chunks_fts, 0, ?, ?, ' ... ', 48) AS passage
+                  """ + passage_sql + """ AS passage
            FROM session_chunks_fts
            JOIN session_chunks c ON c.id = session_chunks_fts.rowid
            WHERE session_chunks_fts MATCH ?""" + filter_clause + """
@@ -1018,12 +1035,39 @@ def search_chunks(conn, fts_query, limit, passages_per_session=3,
             grouped[sid] = {"session_id": sid, "rank": row["rank"], "passages": []}
             order.append(sid)
         if len(grouped[sid]["passages"]) < passages_per_session:
-            passage = _trim_passage(row["passage"], 300)
+            text = row["passage"]
+            if snippet_tokens > _FTS_SNIPPET_MAX_TOKENS:
+                text = _window_passage(text, snippet_tokens)
+            passage = _trim_passage(text, max_chars)
             # De-duplicate adjacent identical passages (SH-106569).
             existing = grouped[sid]["passages"]
             if not existing or existing[-1] != passage:
                 existing.append(passage)
     return [grouped[sid] for sid in order[:limit]]
+
+
+def _window_passage(text, tokens):
+    """Window of `tokens` whitespace tokens around the first marked match.
+
+    The match is roughly centred and the window is clipped to the chunk
+    ends; ' ... ' is added on a side that was cut. Markers are kept.
+    """
+    words = text.split()
+    if len(words) <= tokens:
+        return text
+    hit = 0
+    for i, word in enumerate(words):
+        if _SNIPPET_MATCH_START in word:
+            hit = i
+            break
+    start = max(0, min(hit - tokens // 2, len(words) - tokens))
+    end = start + tokens
+    out = " ".join(words[start:end])
+    if start > 0:
+        out = "... " + out
+    if end < len(words):
+        out = out + " ..."
+    return out
 
 
 def _trim_passage(passage, max_chars=300):

@@ -3150,7 +3150,9 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         return [SearchResult(session=self._row_to_session(row), match_score=0.0)
                 for row in rows]
 
-    def _search_chunk_hits(self, query, limit, filter_sql, filter_params):
+    def _search_chunk_hits(self, query, limit, filter_sql, filter_params,
+                           snippet_tokens=48, max_passage_chars=300,
+                           passages_per_session=3):
         """Chunk search with the session filters applied inside the query.
 
         Falls back to an any-word match when the all-words match finds
@@ -3159,25 +3161,34 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         fts_query = self._sanitize_fts_query(query)
         hits = _verbatim.search_chunks(
             self.conn, fts_query, limit,
-            session_filter_sql=filter_sql, session_filter_params=filter_params)
+            passages_per_session=passages_per_session,
+            session_filter_sql=filter_sql, session_filter_params=filter_params,
+            snippet_tokens=snippet_tokens, max_chars=max_passage_chars)
         if not hits and not has_precise_lookup_token(query):
             or_query = self._sanitize_fts_query(query, match_any=True)
             if or_query != fts_query:
                 hits = _verbatim.search_chunks(
                     self.conn, or_query, limit,
+                    passages_per_session=passages_per_session,
                     session_filter_sql=filter_sql,
-                    session_filter_params=filter_params)
+                    session_filter_params=filter_params,
+                    snippet_tokens=snippet_tokens, max_chars=max_passage_chars)
         return hits
 
     def _merge_chunk_hits(self, base, query, limit, include_passages,
-                          filter_sql, filter_params):
+                          filter_sql, filter_params, snippet_tokens=48,
+                          max_passage_chars=300, passages_per_session=3):
         """Merge verbatim chunk hits into summary results (SH-106224).
 
         A session found by both lists ranks higher (reciprocal rank fusion).
         Any failure in the chunk index returns the summary results untouched.
         """
         try:
-            hits = self._search_chunk_hits(query, limit * 3, filter_sql, filter_params)
+            hits = self._search_chunk_hits(
+                query, limit * 3, filter_sql, filter_params,
+                snippet_tokens=snippet_tokens,
+                max_passage_chars=max_passage_chars,
+                passages_per_session=passages_per_session)
         except sqlite3.Error as exc:
             logger.warning("Verbatim chunk search failed; using summaries only: %s", exc)
             return base
@@ -3215,6 +3226,9 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         after: Optional[str] = None,
         before: Optional[str] = None,
         include_passages: bool = True,
+        snippet_tokens: int = 48,
+        max_passage_chars: int = 300,
+        passages_per_session: int = 3,
     ) -> List[SearchResult]:
         normalized_project = normalize_project_name(project) if project else None
         filter_sql, filter_params = self._search_filter_sql(
@@ -3238,7 +3252,10 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                     )
                     return self._merge_chunk_hits(
                         base, query, limit, include_passages,
-                        filter_sql, filter_params)
+                        filter_sql, filter_params,
+                        snippet_tokens=snippet_tokens,
+                        max_passage_chars=max_passage_chars,
+                        passages_per_session=passages_per_session)
             # Fall through to FTS5 if Lance unavailable or no results
 
         fts_query = self._sanitize_fts_query(query)
@@ -3278,7 +3295,10 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             ))
 
         return self._merge_chunk_hits(
-            results, query, limit, include_passages, filter_sql, filter_params)
+            results, query, limit, include_passages, filter_sql, filter_params,
+            snippet_tokens=snippet_tokens,
+            max_passage_chars=max_passage_chars,
+            passages_per_session=passages_per_session)
 
     def _attach_passages(self, results, query, known):
         """Give semantic results the same stored-text passages FTS results get.
