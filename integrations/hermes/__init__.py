@@ -18,11 +18,15 @@ import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
+
+# Fixed upper limit (seconds) shutdown() waits for in-flight saves in total.
+_SHUTDOWN_SAVE_TIMEOUT_S = 5.0
 
 # Tool names where the generic DB-dispatch fallback would miss because the
 # Hermes tool name differs from the SessionDatabase method name. Each target
@@ -125,6 +129,8 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         self._last_prefetch_count: int = 0
         self._initialized: bool = False
         self._is_primary: bool = True
+        self._pending_saves: List[threading.Thread] = []
+        self._pending_lock = threading.Lock()
 
     # -- Core lifecycle -------------------------------------------------------
 
@@ -178,7 +184,18 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
             self._initialized = False
 
     def shutdown(self) -> None:
-        """Close the database connection."""
+        """Wait (bounded) for in-flight saves, then close the database connection."""
+        with self._pending_lock:
+            pending = list(self._pending_saves)
+            self._pending_saves.clear()
+        deadline = time.monotonic() + _SHUTDOWN_SAVE_TIMEOUT_S
+        for t in pending:
+            t.join(max(0.0, deadline - time.monotonic()))
+        if any(t.is_alive() for t in pending):
+            logger.warning(
+                "LoreConvo save did not finish within %.1fs at shutdown and may be lost",
+                _SHUTDOWN_SAVE_TIMEOUT_S,
+            )
         if self._db is not None:
             try:
                 self._db.close()
@@ -333,9 +350,11 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                     title, len(messages),
                 )
             except Exception as exc:
-                logger.debug("LoreConvo on_session_end failed: %s", exc)
+                logger.warning("LoreConvo on_session_end failed: %s", exc)
 
         t = threading.Thread(target=_save, daemon=True)
+        with self._pending_lock:
+            self._pending_saves.append(t)
         t.start()
 
     def on_memory_write(
@@ -362,9 +381,11 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                     tags=["hermes", f"action:{action}", f"target:{target}"],
                 )
             except Exception as exc:
-                logger.debug("LoreConvo on_memory_write failed: %s", exc)
+                logger.warning("LoreConvo on_memory_write failed: %s", exc)
 
         t = threading.Thread(target=_save, daemon=True)
+        with self._pending_lock:
+            self._pending_saves.append(t)
         t.start()
 
     # -- License ---------------------------------------------------------------
