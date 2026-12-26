@@ -351,8 +351,13 @@ If Chat still does not list the skills after step 4, add them under **Settings >
 
 ### Chat on a second device
 
-The plugin install does not by itself give Chat on another device the LoreConvo tools. If Chat
-on that device needs them, also add the MCP entry in the next section on that device.
+Installing the plugin from the marketplace gives Desktop the skills. It does not start the
+plugin's MCP server for Chat. So Chat, on this Mac or on another device, gets the LoreConvo
+tools only from the manual entry in the next section.
+
+Add that entry in `claude_desktop_config.json` on the Mac where Claude Desktop runs. Chat on
+another device reaches the tools through that Mac's Desktop app, so the app must be running
+on that Mac. Nothing is configured on the other device.
 
 ### Using LoreConvo in Chat and Home
 
