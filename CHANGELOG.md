@@ -9,9 +9,17 @@
   `~/.loreconvo/license.json`, and no longer falls back to that file or to the
   process environment. UPGRADE NOTE: if Hermes was using a key saved by another
   LoreConvo client, set `LORECONVO_PRO` in that Hermes profile's `.env`.
-- SH-109542: the Hermes provider lists only tools it can run. 15 tools that
-  always returned an error in Hermes, including the correcting-dream tools, are
-  no longer offered to the model. They remain available through the MCP server.
+- SH-109542: the Hermes provider lists only tools it can run. The three
+  correcting-dream tools and `delete_session`, which always returned an error in
+  Hermes, are no longer offered to the model. They remain available through the
+  MCP server.
+- SH-109543: eleven tools that Hermes had refused since 0.10.20 work again and
+  reply exactly as the MCP tools do: `update_session`,
+  `configure_agent_context`, `link_sessions`, `rebuild_index_status`,
+  `create_project`, `get_skill_history`, `get_retrieval_health`,
+  `get_anti_patterns`, `query_memory_items`, `transition_memory_item` and
+  `update_memory_item`. Hermes tools also read "true", "false" and whole numbers
+  sent as text, as the MCP server does.
 - SH-109551: Hermes tools now mark recalled summaries, decisions and open
   questions as past data rather than instructions, as the MCP tools do.
 - SH-109553: eight more tools now mark stored text the same way, on MCP and in

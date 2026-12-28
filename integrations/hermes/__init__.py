@@ -42,6 +42,19 @@ TOOL_NAME_ALIASES: Dict[str, str] = {
     "get_related_sessions": "related_sessions_payload",
     "get_context": "get_context_for",  # SH-105360
     "save_memory": "save_memory_item",  # SH-105360
+    # SH-109543: the method each MCP tool returns directly. Dispatch reaches
+    # only methods named here, so a tool with the same name is listed too.
+    "update_session": "update_session_payload",
+    "configure_agent_context": "configure_agent_context_payload",
+    "link_sessions": "link_sessions_payload",
+    "create_project": "create_project_payload",
+    "get_skill_history": "skill_history_payload",
+    "get_retrieval_health": "retrieval_health_payload",
+    "rebuild_index_status": "rebuild_index_status",
+    "get_anti_patterns": "get_anti_patterns",
+    "query_memory_items": "query_memory_items",
+    "transition_memory_item": "transition_memory_item",
+    "update_memory_item": "update_memory_item",
 }
 
 # Tools with no Hermes-native dispatch path. Disclosed, not silent: the
@@ -50,8 +63,10 @@ TOOL_NAME_ALIASES: Dict[str, str] = {
 # single-source-of-truth violation. Available via MCP/CLI. (SH-104903)
 # The correcting-dream tools live in core/correcting_dream.py, not on
 # SessionDatabase, so dispatch cannot reach them yet (SH-109542).
+# delete_session is refused on purpose: it is permanent, and the dispatch
+# hardening (SH-105349) names it as unsafe to reach from the model.
 MCP_ONLY_TOOLS = {
-    "inject_agent_context", "configure_tools",
+    "inject_agent_context", "configure_tools", "delete_session",
     "run_correcting_dream", "list_dream_proposals", "resolve_dream_proposal",
 }
 
@@ -74,7 +89,7 @@ HIDDEN_PARAMS: Dict[str, set] = {
         "get_session", "tag_session", "get_related_sessions", "graph_session_map",
         "inspect_sessions", "set_session_expiry", "get_docs_for_session",
         "session_link_doc", "tag_as_anti_pattern", "untag_anti_pattern",
-        "pin_session", "save_memory_item")},
+        "pin_session", "save_memory_item", "update_session", "create_project")},
 }
 
 
@@ -111,6 +126,26 @@ def _import_loreconvo(module: str):
     """Import a loreconvo core submodule from the installed package."""
     import importlib
     return importlib.import_module(f"loreconvo.core.{module}")
+
+def _convert_text_args(schema: Dict[str, Any], args: Dict[str, Any]) -> None:
+    """Read "false" and "5" as the boolean or integer the schema declares.
+
+    Models send these as text. The MCP server converts them; Hermes passes
+    them through, and a text "false" would count as true (SH-109543). Edits
+    *args* in place: the release gate watches that object to see which options
+    a tool reads, and a copy would hide them.
+    """
+    for name, value in list(args.items()):
+        spec = schema["parameters"]["properties"].get(name, {})
+        types = {spec.get("type")} | {b.get("type") for b in spec.get("anyOf", [])}
+        if not isinstance(value, str) or "string" in types:
+            continue
+        text = value.strip().lower()
+        if "boolean" in types and text in ("true", "false"):
+            args[name] = text == "true"
+        elif "integer" in types and re.fullmatch(r"-?[0-9]+", text):
+            args[name] = int(text)
+
 
 def _framed(value: Any) -> Any:
     """Wrap recalled text in the same untrusted-data boundary as the MCP tools."""
@@ -558,17 +593,20 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         target = TOOL_NAME_ALIASES.get(tool_name, tool_name)
         return target in self._handlers() or target in TOOL_NAME_ALIASES.values()
 
-    def _refused_args(self, tool_name: str, args: Dict[str, Any]) -> Optional[str]:
-        """Error text if *args* has an option this tool does not offer, else None."""
-        if not hasattr(self, "_offered_params"):
+    def _offered_schema(self, tool_name: str) -> Optional[Dict[str, Any]]:
+        """The schema Hermes offers for *tool_name* (bare name), or None."""
+        if not hasattr(self, "_offered_schemas"):
             try:
                 from loreconvo.core.hermes_tool_loader import load_all_schemas
-                self._offered_params = {
-                    s["name"]: sorted(_hide_params(s)["parameters"]["properties"])
-                    for s in load_all_schemas()}
+                self._offered_schemas = {s["name"]: _hide_params(s) for s in load_all_schemas()}
             except ImportError:
-                self._offered_params = {}
-        offered = self._offered_params.get(tool_name)
+                self._offered_schemas = {}
+        return self._offered_schemas.get(tool_name)
+
+    def _refused_args(self, tool_name: str, args: Dict[str, Any]) -> Optional[str]:
+        """Error text if *args* has an option this tool does not offer, else None."""
+        schema = self._offered_schema(tool_name)
+        offered = None if schema is None else sorted(schema["parameters"]["properties"])
         unknown = [] if offered is None else sorted(set(args) - set(offered))
         if not unknown:
             return None
@@ -609,6 +647,9 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         refused = self._refused_args(tool_name, args)
         if refused:
             return json.dumps({"error": refused})
+        schema = self._offered_schema(tool_name)
+        if schema is not None:
+            _convert_text_args(schema, args)
 
         handlers = self._handlers()
         handler = handlers.get(tool_name)

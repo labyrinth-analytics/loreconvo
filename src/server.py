@@ -34,7 +34,7 @@ from core.secret_redaction import redact_secrets
 from core import verbatim
 from core.verbatim import EXTERNAL_SURFACES, MAX_EXTERNAL_ID_CHARS
 from core.database import (
-    SessionDatabase, SessionLimitReachedError,
+    SessionDatabase, SessionLimitReachedError, _AGENT_CONTEXT_ERROR_MESSAGES,
     normalize_project_name,
 )
 from core.loredocs_bridge import (
@@ -699,16 +699,6 @@ _INJECT_CONTEXT_CHAR_CAP = 4000
 
 # Static, non-sensitive error messages (PART:interfaces: never leak schema
 # names, SQLite error text, or file paths in the message field).
-_AGENT_CONTEXT_ERROR_MESSAGES = {
-    "invalid_agent_name": "agent_name must match ^[a-z][a-z0-9-]{1,63}$.",
-    "invalid_project": "project must match ^[a-z_][a-z0-9_]{0,63}$.",
-    "invalid_topics": "Each topic must be a non-empty string of at most 200 characters.",
-    "too_many_topics": "At most 10 topics are allowed per config.",
-    "duplicate_topics": "Topics must be unique after normalization (strip/lowercase).",
-    "invalid_max_results": "max_results_per_topic must be an integer between 1 and 10.",
-}
-
-
 def _get_inject_timeout() -> float:
     """Read and validate LORECONVO_AGENT_CONTEXT_TIMEOUT. Clamped to [0.5, 60.0]s.
 
@@ -906,33 +896,10 @@ def configure_agent_context(
             Any write with retire=False reactivates a previously retired
             config (reflected in the response's reactivated_retired_config).
     """
-    if os.environ.get("LORECONVO_DISABLE_CONTEXT_WRITE"):
-        return {
-            "status": "error", "code": "feature_disabled",
-            "message": "Context configuration is disabled by LORECONVO_DISABLE_CONTEXT_WRITE.",
-        }
-    try:
-        result = _get_db().configure_agent_context(
-            agent_name=agent_name, project=project, topics=topics,
-            max_results_per_topic=max_results_per_topic, enabled=enabled, retire=retire,
-        )
-    except ValueError as exc:
-        code = str(exc)
-        return {
-            "status": "error", "code": code,
-            "message": _AGENT_CONTEXT_ERROR_MESSAGES.get(code, "Invalid input."),
-        }
-    except Exception:
-        logger.warning("configure_agent_context: DB error", exc_info=True)
-        return {"status": "error", "code": "db_error", "message": "Database error occurred."}
-
-    return {
-        "status": "ok",
-        "agent_name": agent_name,
-        "project": project,
-        "topic_count": result["topic_count"],
-        "reactivated_retired_config": result["reactivated_retired_config"],
-    }
+    return _get_db().configure_agent_context_payload(
+        agent_name=agent_name, project=project, topics=topics,
+        max_results_per_topic=max_results_per_topic, enabled=enabled, retire=retire,
+    )
 
 
 @mcp.tool(title="Inject Agent Context")
@@ -1123,8 +1090,7 @@ def link_sessions(
         to_id: Target session ID
         link_type: Relationship type - 'continues', 'related', or 'supersedes'
     """
-    _get_db().link_sessions(from_id, to_id, link_type)
-    return {"status": "linked", "from": from_id, "to": to_id, "type": link_type}
+    return _get_db().link_sessions_payload(from_id, to_id, link_type)
 
 
 @mcp.tool(title="Get Related Sessions")
@@ -1286,8 +1252,8 @@ def create_project(
             If both are provided, they must match.
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=False)
-    _get_db().create_project(name, description, expected_skills, default_persona, instructions, session_id=session_id)
-    return {"status": "created", "project": name}
+    return _get_db().create_project_payload(
+        name, description, expected_skills, default_persona, instructions, session_id=session_id)
 
 
 @mcp.tool(title="Onboard LoreConvo")
@@ -1340,17 +1306,7 @@ def get_skill_history(
         skill_name: The skill to look up (e.g., 'rental-property-accounting')
         days_back: How far back to search (default 90 days)
     """
-    sessions = _get_db().get_skill_history(skill_name, days_back)
-    return [
-        {
-            "id": s.id,
-            "title": s.title,
-            "date": s.start_date,
-            "surface": s.surface,
-            "project": s.project,
-        }
-        for s in sessions
-    ]
+    return _get_db().skill_history_payload(skill_name, days_back)
 
 
 @mcp.tool(title="Get Context Suggestions")
@@ -1689,10 +1645,8 @@ def get_retrieval_health(
     ``seed`` to repeat a sample. Bounded by a 60 s deadline; one run at a time.
     Nothing is written. ``project`` omitted means the whole store.
     """
-    from core.retrieval_health import run_retrieval_health
-    return run_retrieval_health(
-        _get_db().config, project=project, sample=sample, seed=seed,
-        include_semantic=include_semantic)
+    return _get_db().retrieval_health_payload(
+        project=project, sample=sample, seed=seed, include_semantic=include_semantic)
 
 
 @mcp.tool(title="Consolidate Memories")

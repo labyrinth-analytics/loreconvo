@@ -18,7 +18,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from .config import Config, save_verbatim_capture
 from .db_graph import GraphMixin
@@ -688,6 +688,16 @@ def _validate_anti_pattern_schema(conn: sqlite3.Connection) -> None:
             "conn.execute('PRAGMA foreign_keys = ON') before returning."
         )
 
+
+
+_AGENT_CONTEXT_ERROR_MESSAGES = {
+    "invalid_agent_name": "agent_name must match ^[a-z][a-z0-9-]{1,63}$.",
+    "invalid_project": "project must match ^[a-z_][a-z0-9_]{0,63}$.",
+    "invalid_topics": "Each topic must be a non-empty string of at most 200 characters.",
+    "too_many_topics": "At most 10 topics are allowed per config.",
+    "duplicate_topics": "Topics must be unique after normalization (strip/lowercase).",
+    "invalid_max_results": "max_results_per_topic must be an integer between 1 and 10.",
+}
 
 
 class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMixin):
@@ -3576,6 +3586,19 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             normalized.append(cleaned)
         return normalized
 
+    def skill_history_payload(self, skill_name: str, days_back: int = 90) -> List[dict]:
+        """The get_skill_history tool body, shared by MCP and Hermes."""
+        return [
+            {"id": s.id, "title": s.title, "date": s.start_date,
+             "surface": s.surface, "project": s.project}
+            for s in self.get_skill_history(skill_name, days_back)
+        ]
+
+    def retrieval_health_payload(self, **options: Any) -> dict:
+        """The get_retrieval_health tool body, shared by MCP and Hermes."""
+        from .retrieval_health import run_retrieval_health
+        return run_retrieval_health(self.config, **options)
+
     def configure_agent_context(
         self,
         agent_name: str,
@@ -3645,6 +3668,28 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             "topic_count": len(normalized_topics),
             "reactivated_retired_config": reactivated,
         }
+
+    def configure_agent_context_payload(
+        self, agent_name: str, project: str, topics: List[str], **options: Any
+    ) -> dict:
+        """The configure_agent_context tool body, shared by MCP and Hermes."""
+        if os.environ.get("LORECONVO_DISABLE_CONTEXT_WRITE"):
+            return {
+                "status": "error", "code": "feature_disabled",
+                "message": "Context configuration is disabled by LORECONVO_DISABLE_CONTEXT_WRITE.",
+            }
+        try:
+            result = self.configure_agent_context(agent_name, project, topics, **options)
+        except ValueError as exc:
+            code = str(exc)
+            return {
+                "status": "error", "code": code,
+                "message": _AGENT_CONTEXT_ERROR_MESSAGES.get(code, "Invalid input."),
+            }
+        except Exception:
+            logger.warning("configure_agent_context: DB error", exc_info=True)
+            return {"status": "error", "code": "db_error", "message": "Database error occurred."}
+        return {"status": "ok", "agent_name": agent_name, "project": project, **result}
 
     def get_agent_context_config(self, agent_name: str, project: str) -> Optional[dict]:
         """Read the stored config row (any status) for (agent_name, project), or None."""
@@ -3787,6 +3832,13 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         )
         self.conn.commit()
 
+    def link_sessions_payload(
+        self, from_id: str, to_id: str, link_type: str = "continues"
+    ) -> dict:
+        """The link_sessions tool body, shared by MCP and Hermes."""
+        self.link_sessions(from_id, to_id, link_type)
+        return {"status": "linked", "from": from_id, "to": to_id, "type": link_type}
+
     def get_session_chain(
         self, session_id: str, include_auto: bool = False
     ) -> List[Session]:
@@ -3855,6 +3907,11 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             self._audit_log_instruction_change(name, old_instructions, instructions, session_id)
 
         self.conn.commit()
+
+    def create_project_payload(self, name: str, *args: Any, **kwargs: Any) -> dict:
+        """The create_project tool body, shared by MCP and Hermes."""
+        self.create_project(name, *args, **kwargs)
+        return {"status": "created", "project": name}
 
     def _audit_log_instruction_change(
         self, project_name: str, old_value: Optional[str],
