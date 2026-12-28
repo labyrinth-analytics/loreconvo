@@ -12,6 +12,18 @@
 - SH-109542: the Hermes provider lists only tools it can run. 15 tools that
   always returned an error in Hermes, including the correcting-dream tools, are
   no longer offered to the model. They remain available through the MCP server.
+- SH-109548: Hermes tools now honor every option they offer. Before this,
+  `save_memory_item` replied "saved" but stored an empty body under the current
+  project; `save_session` dropped decisions, artifacts, open questions, skills,
+  dates and notes, and returned no session id; `search_sessions`,
+  `get_context_for` and `get_recent_sessions` ignored most filters;
+  `tag_session`, `get_project` and `get_memory_digest` did not work; and
+  `set_session_expiry` reported success when it was refused. Text lost this way
+  cannot be recovered. MCP clients were not affected.
+- SH-109548: a Hermes tool call with an option the tool does not offer now
+  returns an error instead of ignoring the option. Hermes no longer offers
+  `output_path` (exports are returned inline), `summarize`,
+  `external_session_id`, `external_surface` or the `lore_session_id` alias.
 - SH-109542: `get_related_sessions` and `export_for_anthropic` use the store's
   own license setting instead of re-reading the environment.
 

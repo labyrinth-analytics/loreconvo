@@ -2504,6 +2504,137 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             "known_stack": digest.get("known_stack"),
         }
 
+    def compose_session(
+        self, *, title: str, surface: str, summary: str,
+        decisions: Optional[List[str]] = None, artifacts: Optional[List[str]] = None,
+        open_questions: Optional[List[str]] = None, tags: Optional[List[str]] = None,
+        skills_used: Optional[List[str]] = None, project: Optional[str] = None,
+        start_date: Optional[str] = None, end_date: Optional[str] = None,
+        session_id: Optional[str] = None, external_tool_session: bool = False,
+        reasoning_notes: Optional[str] = None,
+    ) -> tuple:
+        """Build the Session a save_session call describes, without saving it.
+
+        With the session_id of an existing record, that record's artifacts and
+        start_date are kept unless the caller supplies them. Shared by the MCP
+        server and the Hermes provider. Returns (session, fields_truncated).
+        """
+        existing = self.get_session(session_id) if session_id is not None else None
+        if existing:
+            artifacts = artifacts or existing.artifacts
+            start_date = start_date or existing.start_date
+        session = Session(
+            title=title, surface=surface, summary=summary,
+            decisions=decisions or [], artifacts=artifacts or [],
+            open_questions=open_questions or [], tags=_normalize_tags(tags),
+            skills_used=skills_used or [], project=project,
+            external_tool_session=external_tool_session,
+            reasoning_notes=reasoning_notes or None,
+        )
+        if session_id is not None:
+            session.id = session_id
+        if start_date:
+            session.start_date = start_date
+        if end_date:
+            session.end_date = end_date
+        return session, truncate_session_fields(session)
+
+    def pin_session_payload(self, session_id: str, keep_forever: object = True) -> dict:
+        """The pin_session tool body, shared by the MCP server and the Hermes provider."""
+        # Explicit bool coercion: accept True/False/1/0/"true"/"false"/"1"/"0"
+        if isinstance(keep_forever, str):
+            kf_lower = keep_forever.lower()
+            if kf_lower in ("true", "1"):
+                keep_forever = True
+            elif kf_lower in ("false", "0"):
+                keep_forever = False
+            else:
+                return {"ok": False, "code": "invalid_param",
+                        "message": "keep_forever must be true or false; got an unrecognized string."}
+        elif isinstance(keep_forever, int) and not isinstance(keep_forever, bool):
+            # Reject non-0/1 integers [r6 HIGH #6]
+            if keep_forever not in (0, 1):
+                return {"ok": False, "code": "invalid_param",
+                        "message": "keep_forever as an integer must be 0 or 1."}
+            keep_forever = bool(keep_forever)
+        elif not isinstance(keep_forever, bool):
+            return {"ok": False, "code": "invalid_param",
+                    "message": "keep_forever must be a boolean."}
+
+        if not _pinning_enabled(self):
+            return {"ok": False, "code": "feature_disabled",
+                    "message": "Session pinning is disabled by configuration."}
+
+        sid, err = parse_session_id(session_id)
+        if err:
+            return err
+        try:
+            found = self.set_keep_forever(sid, keep_forever)
+        except Exception as exc:
+            logging.getLogger("loreconvo").error(
+                "pin_session DB error for session %s: %s", sid, exc, exc_info=True
+            )
+            return {"ok": False, "code": "db_error",
+                    "message": "Database error occurred. Check logs for details."}
+        if not found:
+            return {"ok": False, "code": "session_not_found",
+                    "message": "No session found with the given id."}
+        logging.getLogger("loreconvo").info(
+            "pin_session: %s set to keep_forever=%s", sid, keep_forever
+        )
+        return {"ok": True, "session_id": sid, "keep_forever": keep_forever}
+
+    def inspect_sessions_payload(
+        self, session_id: Optional[str] = None, search: Optional[str] = None,
+        tag: Optional[str] = None, surface: Optional[str] = None,
+        since: Optional[str] = None, limit: int = 20, show_stats: bool = False,
+    ) -> dict:
+        """The inspect_sessions tool body, shared by the MCP server and the Hermes provider."""
+        if session_id:
+            session = self.get_session(session_id)
+            if not session:
+                return {"error": f"Session {session_id} not found"}
+            decision_status = self.apply_decision_status([session], include_resolved=True)
+            return {
+                "id": session.id,
+                "title": session.title,
+                "decision_status": decision_status,
+                "date": session.start_date[:16] if session.start_date else "",
+                "surface": session.surface,
+                "project": session.project,
+                "tags": session.tags,
+                "summary": session.summary,
+                "decisions": session.decisions,
+                "artifacts": session.artifacts,
+                "open_questions": session.open_questions,
+                "skills_used": session.skills_used,
+                "keep_forever": 1 if session.keep_forever else 0,
+            }
+
+        sessions = self.inspect_sessions(
+            search=search, tag=tag, surface=surface, since=since, limit=limit
+        )
+
+        result: dict = {
+            "sessions": [
+                {
+                    "id": s.id[:8] if s.id else "",
+                    "full_id": s.id,
+                    "date": s.start_date[:10] if s.start_date else "",
+                    "surface": s.surface,
+                    "tags": s.tags,
+                    "title": s.title,
+                }
+                for s in sessions
+            ],
+            "count": len(sessions),
+        }
+
+        if show_stats:
+            result["stats"] = self.get_inspect_stats()
+
+        return result
+
     def context_for_payload(
         self,
         topic: str,

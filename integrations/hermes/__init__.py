@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -54,6 +55,44 @@ MCP_ONLY_TOOLS = {
     "run_correcting_dream", "list_dream_proposals", "resolve_dream_proposal",
 }
 
+# Options Hermes does not offer (SH-109548), by tool. get_tool_schemas() removes
+# them and handle_tool_call() refuses them, so none is ever dropped silently.
+# - output_path: the provider does not write files the model names; data is inline.
+# - summarize: sends text out with the process-wide summarizer key, but one
+#   Hermes process can serve several profiles.
+# - external_*: reads another tool's transcripts from the user's home, which is
+#   not limited to the active profile.
+# - lore_session_id(s): alias for a Claude Desktop bridge that drops session_id.
+_ALIAS = {"lore_session_id"}
+HIDDEN_PARAMS: Dict[str, set] = {
+    "export_sessions": {"output_path"},
+    "export_for_anthropic": {"output_path", "lore_session_ids"},
+    "save_session": {"summarize", "external_session_id", "external_surface"} | _ALIAS,
+    **{tool: _ALIAS for tool in (
+        "get_session", "tag_session", "get_related_sessions", "graph_session_map",
+        "inspect_sessions", "set_session_expiry", "get_docs_for_session",
+        "session_link_doc", "tag_as_anti_pattern", "untag_anti_pattern",
+        "pin_session", "save_memory_item")},
+}
+
+
+def _hide_params(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy *schema* without its HIDDEN_PARAMS, in both parameters and description."""
+    hidden = HIDDEN_PARAMS.get(schema.get("name", ""), set())
+    if not hidden:
+        return schema
+    names = "|".join(sorted(hidden))
+    prose, args_header, args_doc = schema["description"].partition("\nArgs:\n")
+    # Drop whole sentences that mention a hidden option, then its Args entry
+    # (the "    name: ..." line plus its deeper-indented continuation lines).
+    prose = re.sub(r"(?:(?<=\. )|(?<=\.\n)|(?<=\n\n))[^.]*\b(?:%s)\b[^.]*\.\s?" % names, "", prose)
+    args_doc = re.sub(r"(?m)^    (?:%s):.*\n?(?:^ {5,}.*\n?)*" % names, "", args_doc)
+    args_doc = re.sub(r"(?m)^.*\b(?:%s)\b.*\n?" % names, "", args_doc)
+    params = dict(schema["parameters"])
+    params["properties"] = {k: v for k, v in params["properties"].items() if k not in hidden}
+    return {**schema, "description": prose + args_header + args_doc, "parameters": params}
+
+
 # SH-105363: Hermes-native tools share one flat namespace with Hermes core
 # and every other installed plugin. Memory-manager injection silently drops
 # any tool whose name already exists in the agent's tool surface
@@ -70,6 +109,12 @@ def _import_loreconvo(module: str):
     """Import a loreconvo core submodule from the installed package."""
     import importlib
     return importlib.import_module(f"loreconvo.core.{module}")
+
+def _framed(texts: Any) -> list:
+    """Wrap recalled text in the same untrusted-data boundary as the MCP tools."""
+    wrap = _import_loreconvo("trust_framing").wrap_untrusted
+    return [wrap(t) if t else t for t in (texts or [])]
+
 
 def _resolve_db_path(hermes_home: Any = None) -> Optional[Path]:
     """Pick the DB path. None means default discovery (LORECONVO_DB / shared)."""
@@ -437,7 +482,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
             schemas = load_schemas_for_groups(enabled_groups)
             filtered = [s for s in schemas if self._is_dispatchable(s.get("name", ""))]
             return [
-                {**s, "name": f"{TOOL_NAME_PREFIX}{s['name']}"}
+                {**_hide_params(s), "name": f"{TOOL_NAME_PREFIX}{s['name']}"}
                 for s in filtered
             ]
         except ImportError:
@@ -505,6 +550,23 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         target = TOOL_NAME_ALIASES.get(tool_name, tool_name)
         return target in self._handlers() or target in TOOL_NAME_ALIASES.values()
 
+    def _refused_args(self, tool_name: str, args: Dict[str, Any]) -> Optional[str]:
+        """Error text if *args* has an option this tool does not offer, else None."""
+        if not hasattr(self, "_offered_params"):
+            try:
+                from loreconvo.core.hermes_tool_loader import load_all_schemas
+                self._offered_params = {
+                    s["name"]: sorted(_hide_params(s)["parameters"]["properties"])
+                    for s in load_all_schemas()}
+            except ImportError:
+                self._offered_params = {}
+        offered = self._offered_params.get(tool_name)
+        unknown = [] if offered is None else sorted(set(args) - set(offered))
+        if not unknown:
+            return None
+        return (f"{tool_name} does not support {', '.join(unknown)} in Hermes. "
+                f"It accepts: {', '.join(offered) or 'no arguments'}. Nothing was changed.")
+
     def handle_tool_call(self, tool_name: str, args: Dict[str, Any], **kwargs: Any) -> str:
         if not self._initialized or not self._db:
             return json.dumps({"error": "LoreConvo is not available"})
@@ -532,6 +594,10 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                 "error": f"Tool '{tool_name}' is not implemented in Hermes-native dispatch.",
                 "note": "Available via the LoreConvo MCP server or CLI. Scope documented in SH-104903/SH-104905.",
             })
+
+        refused = self._refused_args(tool_name, args)
+        if refused:
+            return json.dumps({"error": refused})
 
         handlers = self._handlers()
         handler = handlers.get(tool_name)
@@ -570,13 +636,25 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         query = args.get("query", "")
         project = args.get("project") or self._project
         limit = min(int(args.get("limit", 10)), 25)
+        after, before = args.get("after"), args.get("before")
+        error = _import_loreconvo("timeutil").validate_date_range(after, before)
+        if error:
+            return json.dumps({"error": error})
 
         # search_sessions returns List[SearchResult]
         results = self._db.search_sessions(
             query=query,
+            persona=args.get("persona"),
+            tags=args.get("tags"),
+            skills=args.get("skills"),
             project=project,
             limit=limit,
-            include_external=False,
+            include_external=bool(args.get("include_external", False)),
+            semantic=bool(args.get("semantic", False)),
+            include_expired=bool(args.get("include_expired", False)),
+            after=after,
+            before=before,
+            include_passages=bool(args.get("include_passages", True)),
         )
         # SH-108211: superseded/expired decisions are hidden from search results.
         self._db.apply_decision_status([sr.session for sr in results], include_resolved=False)
@@ -593,6 +671,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                 "decisions": getattr(s, "decisions", []),
                 "tags": getattr(s, "tags", []),
                 "match_score": getattr(sr, "match_score", 0.0),
+                "passages": _framed(sr.passages),
             })
 
         return json.dumps({
@@ -611,6 +690,9 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         results = self._db.get_context_for(
             topic=topic,
             max_results=max_results,
+            include_external=bool(args.get("include_external", False)),
+            semantic=bool(args.get("semantic", False)),
+            include_passages=bool(args.get("include_passages", True)),
         )
 
         if not results:
@@ -623,8 +705,9 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         # SH-106986: same status-aware rendering as the MCP tool.
         question_status = self._db.apply_question_status(
             [sr.session for sr in results], include_resolved=include_resolved)
-        # SH-108211: superseded/expired decisions are hidden from context.
-        self._db.apply_decision_status([sr.session for sr in results], include_resolved=False)
+        # SH-108211: superseded/expired decisions are hidden unless asked for.
+        self._db.apply_decision_status(
+            [sr.session for sr in results], include_resolved=include_resolved)
 
         sessions = []
         decisions: List[str] = []
@@ -638,6 +721,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                 "date": getattr(s, "start_date", ""),
                 "summary": (getattr(s, "summary", "") or "")[:200],
                 "match_score": getattr(sr, "match_score", 0.0),
+                "passages": _framed(sr.passages),
             })
             for d in (getattr(s, "decisions", []) or [])[:3]:
                 if d not in decisions:
@@ -658,9 +742,8 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
 
     def _handle_save_memory(self, args: Dict[str, Any]) -> str:
         title = args.get("title", "")
-        content = args.get("content", "")
         item_type = args.get("item_type", "open_question")
-        tags = args.get("tags", [])
+        tags = args.get("tags") or []
 
         _VALID_TYPES = {"decision", "open_question", "artifact"}
         if item_type not in _VALID_TYPES:
@@ -669,10 +752,20 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         result = self._db.save_memory_item(
             item_type=item_type,
             title=title,
-            body=content,
-            project=self._project,
+            body=args.get("body"),
+            session_id=args.get("session_id"),
+            project=args.get("project") or self._project,
             tags=["hermes"] + tags,
+            metadata=args.get("metadata"),
+            external_id=args.get("external_id"),
+            artifact_type=args.get("artifact_type"),
+            valid_from=args.get("valid_from"),
+            valid_until=args.get("valid_until"),
+            supersedes=args.get("supersedes"),
         )
+
+        if not result.get("ok"):
+            return json.dumps({"saved": False, "error": result.get("message") or result.get("code")})
 
         return json.dumps({
             "saved": result.get("ok", False),
@@ -685,34 +778,40 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
 
     def _handle_save_session(self, args: Dict[str, Any]) -> str:
         """Handle save_session tool call."""
-        title = args.get("title", "")
-        summary = args.get("summary", "")
-        project = args.get("project") or self._project
         surface = args.get("surface", "code")
-        tags = args.get("tags", [])
-        try:
-            Session = _import_loreconvo("models").Session
-            now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-            session = Session(
-                title=title, surface=surface, project=project,
-                start_date=now, end_date=now, summary=summary,
-                tags=tags + ["hermes"], source="hermes",
-            )
-            self._db.save_session(session)
-            return json.dumps({"saved": True, "title": title})
-        except Exception as exc:
-            return json.dumps({"error": str(exc)})
+        allowed = _import_loreconvo("storage_core").ALLOWED_SURFACES
+        if surface not in allowed:
+            return json.dumps({"error": f"Invalid surface '{surface}'. Must be one of: {', '.join(allowed)}"})
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        session, truncated = self._db.compose_session(
+            title=args.get("title", ""), surface=surface, summary=args.get("summary", ""),
+            decisions=args.get("decisions"), artifacts=args.get("artifacts"),
+            open_questions=args.get("open_questions"),
+            tags=(args.get("tags") or []) + ["hermes"],
+            skills_used=args.get("skills_used"),
+            project=args.get("project") or self._project,
+            start_date=args.get("start_date"), end_date=args.get("end_date") or now,
+            session_id=args.get("session_id"),
+            external_tool_session=bool(args.get("external_tool_session", False)),
+            reasoning_notes=args.get("reasoning_notes"),
+        )
+        session.source = "hermes"
+        session_id = self._db.save_session(session)
+        reply = {"saved": True, "session_id": session_id, "title": session.title}
+        if truncated:
+            reply["truncated"] = True
+        return json.dumps(reply)
 
     def _handle_recent_sessions(self, args: Dict[str, Any]) -> str:
         project = args.get("project") or self._project
         limit = min(int(args.get("limit", 10)), 25)
-        surface = args.get("surface")
         include_resolved = bool(args.get("include_resolved", False))
-        results = self._db.get_recent_sessions(project=project, limit=limit, surface=surface)
+        results = self._db.get_recent_sessions(
+            project=project, limit=limit, days_back=int(args.get("days_back", 30)),
+            skill=args.get("skill"))
         # SH-106986: same status-aware rendering as the MCP tool.
         question_status = self._db.apply_question_status(
             results, include_resolved=include_resolved)
-        from loreconvo.core import trust_framing
         sessions = []
         for s in results:
             sessions.append({
@@ -723,10 +822,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                 "summary": (getattr(s, "summary", "") or "")[:300],
                 "tags": getattr(s, "tags", []),
                 # Same untrusted-data boundary as MCP get_recent_sessions.
-                "open_questions": [
-                    trust_framing.wrap_untrusted(q) if q else q
-                    for q in (getattr(s, "open_questions", []) or [])
-                ],
+                "open_questions": _framed(getattr(s, "open_questions", [])),
             })
         return json.dumps({
             "project": project, "count": len(sessions), "sessions": sessions,
@@ -752,11 +848,18 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
             "decisions": getattr(s, "decisions", []),
             "tags": getattr(s, "tags", []),
             "project": getattr(s, "project", ""),
+            "end_date": s.end_date,
+            "artifacts": s.artifacts,
+            "skills_used": s.skills_used,
+            "open_questions": _framed(s.open_questions),
+            "reasoning_notes": _framed([s.reasoning_notes])[0],
         })
 
     def _handle_get_project(self, args: Dict[str, Any]) -> str:
-        project = args.get("project") or self._project
+        project = args.get("project_name") or self._project
         result = self._db.get_project(project)
+        if not result:
+            return json.dumps({"error": f"Project '{project}' not found"})
         return json.dumps(result, default=str)
 
     def _handle_list_projects(self, args: Dict[str, Any]) -> str:
@@ -794,23 +897,23 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
     def _handle_memory_digest(self, args: Dict[str, Any]) -> str:
         project = args.get("project") or self._project
         try:
-            digest = self._db.get_memory_digest(project=project)
+            digest = self._db.memory_digest_payload(
+                project=project, surface=args.get("surface"), disable=args.get("disable"),
+                max_tokens=int(args.get("max_tokens", 2000)))
             return json.dumps(digest, default=str)
         except Exception as exc:
             return json.dumps({"error": str(exc)})
 
     def _handle_pin_session(self, args: Dict[str, Any]) -> str:
         session_id = args.get("session_id", "")
-        keep_forever = bool(args.get("keep_forever", True))
         if not session_id:
             return json.dumps({"error": "session_id is required"})
-        try:
-            found = self._db.set_keep_forever(session_id, keep_forever)
-            if not found:
-                return json.dumps({"error": "session not found", "session_id": session_id})
-            return json.dumps({"pinned": keep_forever, "session_id": session_id})
-        except Exception as exc:
-            return json.dumps({"error": str(exc)})
+        result = self._db.pin_session_payload(session_id, args.get("keep_forever", True))
+        if not result["ok"]:
+            missing = result["code"] in ("session_not_found", "invalid_session_id")
+            return json.dumps({"error": "session not found" if missing else result["code"],
+                               "message": result["message"], "session_id": session_id})
+        return json.dumps({"pinned": result["keep_forever"], "session_id": session_id})
 
     def _handle_set_expiry(self, args: Dict[str, Any]) -> str:
         session_id = args.get("session_id", "")
@@ -818,25 +921,25 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         if not session_id:
             return json.dumps({"error": "session_id is required"})
         try:
-            self._db.set_session_expiry(session_id, expires_at)
+            result = self._db.set_session_expiry(session_id, expires_at)
+            if not result.get("ok"):
+                return json.dumps({"error": result.get("message") or result.get("code"),
+                                   "session_id": session_id})
             return json.dumps({"ok": True, "session_id": session_id, "expires_at": expires_at})
         except Exception as exc:
             return json.dumps({"error": str(exc)})
 
     def _handle_tag_session(self, args: Dict[str, Any]) -> str:
         session_id = args.get("session_id", "")
-        tag = args.get("tag", "")
-        if not session_id or not tag:
-            return json.dumps({"error": "session_id and tag are required"})
-        try:
-            self._db.tag_session(session_id, tag)
-            return json.dumps({"ok": True, "session_id": session_id, "tag": tag})
-        except Exception as exc:
-            return json.dumps({"error": str(exc)})
+        persona = args.get("persona_name", "")
+        if not session_id or not persona:
+            return json.dumps({"error": "session_id and persona_name are required"})
+        self._db.tag_session(session_id, persona, args.get("relevance_note"))
+        return json.dumps({"status": "tagged", "session_id": session_id, "persona": persona})
 
     def _handle_inspect_sessions(self, args: Dict[str, Any]) -> str:
         try:
-            result = self._db.inspect_sessions(**args)
+            result = self._db.inspect_sessions_payload(**args)
             return json.dumps(result, default=str)
         except Exception as exc:
             return json.dumps({"error": str(exc)})
@@ -882,12 +985,6 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         return json.dumps({"status": "ok", "tier": tier})
 
     def _handle_export_sessions(self, args: Dict[str, Any]) -> str:
-        if args.get("output_path"):
-            return json.dumps({
-                "error": "output_path file-write is not supported via Hermes dispatch.",
-                "note": "Omit output_path for inline data, or use the MCP server/CLI for file export.",
-                "status": "unsupported_in_hermes",
-            })
         payload = self._db.export_payload(
             project=args.get("project"), tags=args.get("tags"),
             days_back=args.get("days_back"), limit=int(args.get("limit", 1000)),
@@ -899,12 +996,6 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         })
 
     def _handle_export_for_anthropic(self, args: Dict[str, Any]) -> str:
-        if args.get("output_path"):
-            return json.dumps({
-                "error": "output_path file-write is not supported via Hermes dispatch.",
-                "note": "Omit output_path for inline data, or use the MCP server/CLI for file export.",
-                "status": "unsupported_in_hermes",
-            })
         payload = self._db.anthropic_export_payload(
             project=args.get("project"), session_ids=args.get("session_ids"),
             days_back=args.get("days_back"),

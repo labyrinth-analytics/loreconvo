@@ -30,14 +30,12 @@ except ModuleNotFoundError as _exc:
         sys.exit(2)
     raise
 from pydantic import BaseModel, ConfigDict, Field
-from core.models import Session
 from core.secret_redaction import redact_secrets
 from core import verbatim
 from core.verbatim import EXTERNAL_SURFACES, MAX_EXTERNAL_ID_CHARS
 from core.database import (
     SessionDatabase, SessionLimitReachedError,
-    _pinning_enabled, parse_session_id, truncate_session_fields, normalize_project_name,
-    _normalize_tags,
+    normalize_project_name,
 )
 from core.loredocs_bridge import (
     discover_loredocs_db,
@@ -59,7 +57,7 @@ from core.summarizer_backends import BackendResponseError
 from core import correcting_dream
 from core.license import get_license_status, LORECONVO_UPGRADE_URL
 from core.onboard_tool import run_onboard as _run_onboard, _config_path as _onboard_config_path
-from core.timeutil import parse_iso_utc
+from core.timeutil import validate_date_range as _validate_date_range
 from core.session_id_resolver import resolve_session_id, resolve_session_ids
 from core import trust_framing
 from core.storage_core import ALLOWED_SURFACES
@@ -338,42 +336,13 @@ def save_session(
             summary_source = "claude_api"
         summary = compressed
 
-    # Merge artifacts with any existing auto-saved record when session_id is known
-    merged_artifacts = artifacts or []
-    preserved_start_date = None
-    if session_id is not None and not artifacts:
-        existing = _get_db().get_session(session_id)
-        if existing and existing.artifacts:
-            merged_artifacts = existing.artifacts
-    # Preserve start_date when updating an existing session without explicit start_date
-    if session_id is not None and not start_date:
-        existing = _get_db().get_session(session_id)
-        if existing:
-            preserved_start_date = existing.start_date
-
-    session = Session(
-        title=title,
-        surface=surface,
-        summary=summary,
-        decisions=decisions or [],
-        artifacts=merged_artifacts,
-        open_questions=open_questions or [],
-        tags=_normalize_tags(tags),
-        skills_used=skills_used or [],
-        project=project,
-        external_tool_session=external_tool_session,
-        reasoning_notes=reasoning_notes if reasoning_notes else None,
+    session, fields_truncated = _get_db().compose_session(
+        title=title, surface=surface, summary=summary, decisions=decisions,
+        artifacts=artifacts, open_questions=open_questions, tags=tags,
+        skills_used=skills_used, project=project, start_date=start_date,
+        end_date=end_date, session_id=session_id,
+        external_tool_session=external_tool_session, reasoning_notes=reasoning_notes,
     )
-    if session_id is not None:
-        session.id = session_id
-    if start_date:
-        session.start_date = start_date
-    elif preserved_start_date:
-        session.start_date = preserved_start_date
-    if end_date:
-        session.end_date = end_date
-
-    fields_truncated = truncate_session_fields(session)
 
     try:
         saved_id = _get_db().save_session(session)
@@ -610,34 +579,6 @@ def get_session(session_id: str | None = None, lore_session_id: str | None = Non
         "reasoning_notes": _framed(session.reasoning_notes),
         "previous_summary": _framed(session.previous_summary),
     }
-
-
-def _validate_date_range(after: str | None, before: str | None) -> str | None:
-    """Validate search_sessions() after/before params. Returns an error message, or None if valid.
-
-    Uses parse_iso_utc() rather than datetime.fromisoformat() directly so the
-    documented 'Z' suffix format works on Python 3.10 (see core/timeutil.py).
-    """
-    if after is not None:
-        try:
-            after_dt = parse_iso_utc(after)
-        except ValueError:
-            return f"after must be an ISO 8601 UTC instant (e.g. '2026-07-06T00:00:00Z'), got {after!r}"
-    else:
-        after_dt = None
-
-    if before is not None:
-        try:
-            before_dt = parse_iso_utc(before)
-        except ValueError:
-            return f"before must be an ISO 8601 UTC instant (e.g. '2026-07-06T00:00:00Z'), got {before!r}"
-    else:
-        before_dt = None
-
-    if after_dt is not None and before_dt is not None and after_dt >= before_dt:
-        return f"after ({after!r}) must be strictly before before ({before!r})"
-
-    return None
 
 
 @mcp.tool(title="Search Sessions")
@@ -1720,51 +1661,10 @@ def inspect_sessions(
             If both are provided, they must match.
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=False)
-    if session_id:
-        db = _get_db()
-        session = db.get_session(session_id)
-        if not session:
-            return {"error": f"Session {session_id} not found"}
-        decision_status = db.apply_decision_status([session], include_resolved=True)
-        return {
-            "id": session.id,
-            "title": session.title,
-            "decision_status": decision_status,
-            "date": session.start_date[:16] if session.start_date else "",
-            "surface": session.surface,
-            "project": session.project,
-            "tags": session.tags,
-            "summary": session.summary,
-            "decisions": session.decisions,
-            "artifacts": session.artifacts,
-            "open_questions": session.open_questions,
-            "skills_used": session.skills_used,
-            "keep_forever": 1 if session.keep_forever else 0,
-        }
-
-    sessions = _get_db().inspect_sessions(
-        search=search, tag=tag, surface=surface, since=since, limit=limit
+    return _get_db().inspect_sessions_payload(
+        session_id=session_id, search=search, tag=tag, surface=surface,
+        since=since, limit=limit, show_stats=show_stats,
     )
-
-    result: dict = {
-        "sessions": [
-            {
-                "id": s.id[:8] if s.id else "",
-                "full_id": s.id,
-                "date": s.start_date[:10] if s.start_date else "",
-                "surface": s.surface,
-                "tags": s.tags,
-                "title": s.title,
-            }
-            for s in sessions
-        ],
-        "count": len(sessions),
-    }
-
-    if show_stats:
-        result["stats"] = _get_db().get_inspect_stats()
-
-    return result
 
 
 @mcp.tool(title="Get Usage Stats")
@@ -2150,49 +2050,7 @@ def pin_session(session_id: str | None = None, keep_forever: object = True, lore
         {"ok": False, "code": "feature_disabled", "message": "..."}
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=True)
-    import logging
-    # Explicit bool coercion: accept True/False/1/0/"true"/"false"/"1"/"0"
-    if isinstance(keep_forever, str):
-        kf_lower = keep_forever.lower()
-        if kf_lower in ("true", "1"):
-            keep_forever = True
-        elif kf_lower in ("false", "0"):
-            keep_forever = False
-        else:
-            return {"ok": False, "code": "invalid_param",
-                    "message": "keep_forever must be true or false; got an unrecognized string."}
-    elif isinstance(keep_forever, int) and not isinstance(keep_forever, bool):
-        # Reject non-0/1 integers [r6 HIGH #6]
-        if keep_forever not in (0, 1):
-            return {"ok": False, "code": "invalid_param",
-                    "message": "keep_forever as an integer must be 0 or 1."}
-        keep_forever = bool(keep_forever)
-    elif not isinstance(keep_forever, bool):
-        return {"ok": False, "code": "invalid_param",
-                "message": "keep_forever must be a boolean."}
-
-    if not _pinning_enabled(_get_db()):
-        return {"ok": False, "code": "feature_disabled",
-                "message": "Session pinning is disabled by configuration."}
-
-    sid, err = parse_session_id(session_id)
-    if err:
-        return err
-    try:
-        found = _get_db().set_keep_forever(sid, keep_forever)
-    except Exception as exc:
-        logging.getLogger("loreconvo").error(
-            "pin_session DB error for session %s: %s", sid, exc, exc_info=True
-        )
-        return {"ok": False, "code": "db_error",
-                "message": "Database error occurred. Check logs for details."}
-    if not found:
-        return {"ok": False, "code": "session_not_found",
-                "message": "No session found with the given id."}
-    logging.getLogger("loreconvo").info(
-        "pin_session: %s set to keep_forever=%s", sid, keep_forever
-    )
-    return {"ok": True, "session_id": sid, "keep_forever": keep_forever}
+    return _get_db().pin_session_payload(session_id, keep_forever)
 
 
 # -- Structured memory items: decisions/questions/artifacts (SH-12768) --
