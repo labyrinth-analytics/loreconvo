@@ -47,7 +47,12 @@ TOOL_NAME_ALIASES: Dict[str, str] = {
 # business logic lives only in server.py (async config writes, multi-branch
 # fan-out search with trust-framing) and duplicating it here would be a
 # single-source-of-truth violation. Available via MCP/CLI. (SH-104903)
-MCP_ONLY_TOOLS = {"inject_agent_context", "configure_tools"}
+# The correcting-dream tools live in core/correcting_dream.py, not on
+# SessionDatabase, so dispatch cannot reach them yet (SH-109542).
+MCP_ONLY_TOOLS = {
+    "inject_agent_context", "configure_tools",
+    "run_correcting_dream", "list_dream_proposals", "resolve_dream_proposal",
+}
 
 # SH-105363: Hermes-native tools share one flat namespace with Hermes core
 # and every other installed plugin. Memory-manager injection silently drops
@@ -77,13 +82,17 @@ def _resolve_db_path(hermes_home: Any = None) -> Optional[Path]:
 
 
 def _read_pro_key() -> str:
-    """Read the Pro key via Hermes secret scope; env only if the scope is absent."""
+    """Read this profile's Pro key via Hermes secret scope; "" if there is none.
+
+    No os.environ fallback: one process can serve several profiles, and every
+    supported Hermes (>=0.21.0) ships agent.secret_scope.
+    """
     import importlib
     try:
         scope = importlib.import_module("agent.secret_scope")
         getter = scope.get_secret
     except (ImportError, AttributeError):
-        return os.environ.get("LORECONVO_PRO", "") or ""
+        return ""
     try:
         value = getter("LORECONVO_PRO")
     except Exception:
@@ -92,15 +101,25 @@ def _read_pro_key() -> str:
 
 
 def _make_config(db_path: Optional[Path], key: str) -> Any:
-    """Build a Config whose is_pro honors a key that is not in os.environ."""
+    """Build a Config whose is_pro depends only on this profile's key.
+
+    Validates without persisting. license.is_pro_licensed() is not used: it
+    saves the key to the shared ~/.loreconvo/license.json and falls back to
+    that file and os.environ, which would unlock Pro for other profiles.
+    """
     base = _import_loreconvo("config").Config
 
     class _HermesConfig(base):  # type: ignore
         @property
         def is_pro(self) -> bool:
-            if key:
-                return _import_loreconvo("license").is_pro_licensed(env_value=key)
-            return base.is_pro.fget(self)
+            if not key:
+                return False
+            license_mod = _import_loreconvo("license")
+            try:
+                license_mod.validate_license_key(key)
+            except license_mod.LicenseError:
+                return False
+            return True
 
     return _HermesConfig(db_path=str(db_path) if db_path else "")
 
@@ -391,35 +410,8 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
     # -- License ---------------------------------------------------------------
 
     def _resolve_license(self) -> bool:
-        """Return True if a valid Pro license is present.
-
-        Checks LORECONVO_PRO env var (set in plugin.yaml requires_env or by the
-        user), then the durable license store on disk.  Cached once per process.
-        """
-        if hasattr(self, "_cached_is_pro"):
-            return self._cached_is_pro
-
-        is_pro = False
-        try:
-            key = _read_pro_key()
-            if not key:
-                try:
-                    license_store = _import_loreconvo("license_store")
-                    key = license_store.read_key("loreconvo")
-                except Exception:
-                    pass
-            if key:
-                license_mod = _import_loreconvo("license")
-                try:
-                    license_mod.validate_license_key(key)
-                    is_pro = True
-                except Exception:
-                    pass
-        except Exception:
-            pass
-
-        self._cached_is_pro = is_pro
-        return is_pro
+        """True if this profile's own key is a valid Pro key (see _make_config)."""
+        return bool(self._db is not None and self._db.config.is_pro)
 
     # -- Tools ----------------------------------------------------------------
 
@@ -429,10 +421,9 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         Loads from the build-time-generated hermes_tool_schemas.json, filtered
         by the shared tool-group config.  Schemas are derived, not hand-written.
 
-        MCP_ONLY_TOOLS are excluded (SH-105362): they have no Hermes-native
-        dispatch path, so advertising them wastes the model's tool budget on
-        tools that can only error.  The filter is derived from MCP_ONLY_TOOLS
-        (one source), not a hand-listed duplicate.
+        Tools that dispatch would refuse are excluded (SH-105362, SH-109542):
+        advertising them wastes the model's tool budget on tools that can only
+        error.  The filter is _is_dispatchable(), the rule dispatch itself uses.
 
         Every exposed tool name is prefixed with TOOL_NAME_PREFIX (SH-105363)
         to avoid collisions in Hermes's flat tool namespace.  The prefix is
@@ -444,7 +435,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         try:
             from loreconvo.core.hermes_tool_loader import load_schemas_for_groups
             schemas = load_schemas_for_groups(enabled_groups)
-            filtered = [s for s in schemas if s.get("name") not in MCP_ONLY_TOOLS]
+            filtered = [s for s in schemas if self._is_dispatchable(s.get("name", ""))]
             return [
                 {**s, "name": f"{TOOL_NAME_PREFIX}{s['name']}"}
                 for s in filtered
@@ -472,6 +463,47 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
 
         self._cached_enabled_groups = groups
         return groups
+
+    def _handlers(self) -> Dict[str, Any]:
+        """Hand-coded handlers by bare tool name."""
+        return {
+            "search_sessions": self._handle_search,
+            "get_context_for": self._handle_context,
+            "save_memory_item": self._handle_save_memory,
+            "save_session": self._handle_save_session,
+            "get_recent_sessions": self._handle_recent_sessions,
+            "get_session": self._handle_get_session,
+            "get_project": self._handle_get_project,
+            "list_projects": self._handle_list_projects,
+            "get_stats": self._handle_stats,
+            "get_tier": self._handle_tier,
+            "get_server_info": self._handle_server_info,
+            "get_memory_digest": self._handle_memory_digest,
+            "pin_session": self._handle_pin_session,
+            "set_session_expiry": self._handle_set_expiry,
+            "tag_session": self._handle_tag_session,
+            "inspect_sessions": self._handle_inspect_sessions,
+            "get_dream_log": self._handle_dream_log,
+            "loreconvo_onboard": self._handle_onboard,
+            "vault_set_tier": self._handle_set_tier,
+            "export_sessions": self._handle_export_sessions,
+            "export_for_anthropic": self._handle_export_for_anthropic,
+            "get_docs_for_session": self._handle_get_docs_for_session,
+            "session_link_doc": self._handle_session_link_doc,
+            "tag_as_anti_pattern": self._handle_tag_anti_pattern,
+            "untag_anti_pattern": self._handle_untag_anti_pattern,
+        }
+
+    def _is_dispatchable(self, tool_name: str) -> bool:
+        """True if handle_tool_call() can run *tool_name* (bare name).
+
+        The one rule for both advertising a tool and dispatching it, so the
+        model is never offered a tool that can only be refused.
+        """
+        if tool_name in MCP_ONLY_TOOLS:
+            return False
+        target = TOOL_NAME_ALIASES.get(tool_name, tool_name)
+        return target in self._handlers() or target in TOOL_NAME_ALIASES.values()
 
     def handle_tool_call(self, tool_name: str, args: Dict[str, Any], **kwargs: Any) -> str:
         if not self._initialized or not self._db:
@@ -501,35 +533,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                 "note": "Available via the LoreConvo MCP server or CLI. Scope documented in SH-104903/SH-104905.",
             })
 
-        # Build dispatch table from both hand-coded handlers and generic DB dispatchers.
-        handlers: Dict[str, Any] = {
-            "search_sessions": self._handle_search,
-            "get_context_for": self._handle_context,
-            "save_memory_item": self._handle_save_memory,
-            "save_session": self._handle_save_session,
-            "get_recent_sessions": self._handle_recent_sessions,
-            "get_session": self._handle_get_session,
-            "get_project": self._handle_get_project,
-            "list_projects": self._handle_list_projects,
-            "get_stats": self._handle_stats,
-            "get_tier": self._handle_tier,
-            "get_server_info": self._handle_server_info,
-            "get_memory_digest": self._handle_memory_digest,
-            "pin_session": self._handle_pin_session,
-            "set_session_expiry": self._handle_set_expiry,
-            "tag_session": self._handle_tag_session,
-            "inspect_sessions": self._handle_inspect_sessions,
-            "get_dream_log": self._handle_dream_log,
-            "loreconvo_onboard": self._handle_onboard,
-            "vault_set_tier": self._handle_set_tier,
-            "export_sessions": self._handle_export_sessions,
-            "export_for_anthropic": self._handle_export_for_anthropic,
-            "get_docs_for_session": self._handle_get_docs_for_session,
-            "session_link_doc": self._handle_session_link_doc,
-            "tag_as_anti_pattern": self._handle_tag_anti_pattern,
-            "untag_anti_pattern": self._handle_untag_anti_pattern,
-        }
-
+        handlers = self._handlers()
         handler = handlers.get(tool_name)
         if handler is not None:
             try:
@@ -540,14 +544,10 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
 
         # Generic DB-dispatch fallback: tool name matches a SessionDatabase
         # method, resolving through TOOL_NAME_ALIASES when the Hermes tool
-        # name differs from the method name. Restricted to names the schema
-        # declared (explicit handlers + TOOL_NAME_ALIASES values) so safety
-        # does not depend on the host's _tool_to_provider routing alone.
+        # name differs from the method name. Restricted by _is_dispatchable()
+        # so safety does not depend on the host's _tool_to_provider routing alone.
         db_method_name = TOOL_NAME_ALIASES.get(tool_name, tool_name)
-        _dispatch_allowlist: set[str] = set(handlers.keys()) | set(
-            TOOL_NAME_ALIASES.values()
-        )
-        if db_method_name not in _dispatch_allowlist:
+        if not self._is_dispatchable(tool_name):
             return json.dumps({
                 "error": f"Hermes dispatch: {tool_name} is not in the allowlist.",
                 "note": "This tool is available via MCP. Hermes parity build is in progress (SH-103849).",

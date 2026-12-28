@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+
+- SH-109542: the Hermes provider checks the Pro key of the active Hermes
+  profile only. It no longer saves that key to the shared
+  `~/.loreconvo/license.json`, and no longer falls back to that file or to the
+  process environment. UPGRADE NOTE: if Hermes was using a key saved by another
+  LoreConvo client, set `LORECONVO_PRO` in that Hermes profile's `.env`.
+- SH-109542: the Hermes provider lists only tools it can run. 15 tools that
+  always returned an error in Hermes, including the correcting-dream tools, are
+  no longer offered to the model. They remain available through the MCP server.
+- SH-109542: `get_related_sessions` and `export_for_anthropic` use the store's
+  own license setting instead of re-reading the environment.
+
 ### Changed
 
 - SH-109288: the Claude plugin gains three non-secret settings

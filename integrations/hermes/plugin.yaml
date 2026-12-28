@@ -9,7 +9,7 @@ requires_env:
     required: false
     default: "hermes"
   - name: LORECONVO_PRO
-    description: "Pro license key (LAB-... format).  Optional -- press Enter to skip; free tier works without it.  An existing on-disk licence is used if unset.  Activates Pro tier for Hermes-native access to Pro-only tools (semantic search, export, etc.)."
+    description: "Pro license key (LAB-... format).  Optional -- press Enter to skip; free tier works without it.  Set it in each Hermes profile that should have Pro; keys saved by other LoreConvo clients are not used.  Activates Pro tier for Hermes-native access to Pro-only tools (semantic search, export, etc.)."
     required: false
     secret: true
     default: ""

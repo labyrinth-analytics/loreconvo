@@ -26,7 +26,7 @@ from .db_memory_items import MemoryItemsMixin
 from .db_portability import PortabilityMixin
 from .db_semantic import SemanticMixin
 from .hybrid_search import SEARCH_HALF_LIFE_DAYS, AUTOLOAD_HALF_LIFE_DAYS, _rrf_merge
-from .license import LORECONVO_UPGRADE_URL, get_license_status
+from .license import LORECONVO_UPGRADE_URL
 from .models import (
     PersonaTag, Project, SearchResult, Session, SessionLink, SkillUsage
 )

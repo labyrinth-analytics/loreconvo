@@ -219,7 +219,7 @@ LoreConvo is listed in the Hermes plugin catalog and can be installed with one c
 
 This is the simplest way to add LoreConvo to Hermes. The catalog installs LoreConvo as a native Hermes memory provider. By default it keeps Hermes memory in a per-profile database at `<hermes_home>/loreconvo/sessions.db` (for example `~/.hermes/loreconvo/sessions.db`, or the directory of a named Hermes profile). To share one store with Claude Code and your other LoreConvo clients instead, add `LORECONVO_HERMES_SHARED_STORE=1` to `~/.hermes/.env` and restart the Hermes gateway. An explicit `LORECONVO_DB` path overrides both defaults.
 
-> **Tool coverage note (v0.10.20+):** The catalog integration exposes a registry-derived tool set with the `loreconvo_` prefix: `loreconvo_search_sessions`, `loreconvo_get_context_for`, `loreconvo_save_memory_item`, and more. MCP-only tools (`configure_tools`, `inject_agent_context`) are excluded. Pro gating applies. If you need the full <!-- mcp-tool-count:user_facing -->43<!-- /mcp-tool-count -->-tool MCP suite for non-Hermes contexts, use Option B instead.
+> **Tool coverage note (v0.10.20+):** The catalog integration exposes a registry-derived tool set with the `loreconvo_` prefix: `loreconvo_search_sessions`, `loreconvo_get_context_for`, `loreconvo_save_memory_item`, and more. Tools without a Hermes-native handler (including `configure_tools`, `inject_agent_context` and the correcting-dream tools) are not listed. Pro gating applies. If you need the full <!-- mcp-tool-count:user_facing -->43<!-- /mcp-tool-count -->-tool MCP suite for non-Hermes contexts, use Option B instead.
 >
 > **Upgrading from v0.10.19:** Two catalog tool names changed. Update `loreconvo_get_context` to `loreconvo_get_context_for` and `loreconvo_save_memory` to `loreconvo_save_memory_item`. The old names return an error in v0.10.20.
 
@@ -235,7 +235,7 @@ The installer shows a disclosure and asks four questions:
    - Press Enter (leave it empty) unless you want every Hermes session filed under a specific project name. An empty value means LoreConvo uses `"hermes"` as the project, which is correct for most setups. You can change this later in `~/.hermes/.env`.
 
 2. **`LORECONVO_PRO`:** Your Pro license key (optional).
-   - Press Enter to skip if you are on the free tier. If you have a Pro key (starts with `LAB-`), paste it here to unlock Pro features (unlimited sessions, semantic search, and more) in Hermes sessions. An existing key already on disk is used automatically if you leave this blank.
+   - Press Enter to skip if you are on the free tier. If you have a Pro key (starts with `LAB-`), paste it here to unlock Pro features (unlimited sessions, semantic search, and more) in Hermes sessions. The key applies only to the Hermes profile you enter it in: set it in each profile that should have Pro. Keys saved on disk by other LoreConvo clients are not used.
 
 3. **"Enable 'loreconvo' now?":** Answer `y`.
    - Hermes plugins install disabled by default. This step activates the plugin for your current profile.

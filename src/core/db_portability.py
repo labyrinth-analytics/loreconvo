@@ -455,8 +455,7 @@ class PortabilityMixin:
         the callers). Returns {"error": str} on the free tier; otherwise
         {"data": str, "entry_count": int}.
         """
-        status = _db().get_license_status()
-        if not status["is_pro"]:
+        if not self.config.is_pro:
             return {
                 "error": (
                     "Export to Anthropic format requires LoreConvo Pro. "

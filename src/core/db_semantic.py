@@ -522,8 +522,7 @@ class SemanticMixin:
         limit clamp, and the v2 envelope live in ONE place; the fallback
         script and loreconvo-cli are second callers.
         """
-        status = _db().get_license_status()
-        if not status["is_pro"]:
+        if not self.config.is_pro:
             return {
                 "error": (
                     "get_related_sessions requires LoreConvo Pro. "
