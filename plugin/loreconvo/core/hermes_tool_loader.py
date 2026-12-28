@@ -26,7 +26,6 @@ _PRO_ONLY_TOOLS: set[str] = {
     "get_docs_for_session",
     "get_related_sessions",
     "rebuild_index",
-    "rebuild_index_status",
     "vault_suggest",
     "session_link_doc",
     "inject_agent_context",

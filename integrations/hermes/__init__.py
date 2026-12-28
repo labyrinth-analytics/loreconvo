@@ -22,7 +22,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 logger = logging.getLogger(__name__)
 
@@ -127,24 +127,53 @@ def _import_loreconvo(module: str):
     import importlib
     return importlib.import_module(f"loreconvo.core.{module}")
 
-def _convert_text_args(schema: Dict[str, Any], args: Dict[str, Any]) -> None:
-    """Read "false" and "5" as the boolean or integer the schema declares.
+def _python_type(spec: Dict[str, Any]) -> Any:
+    """The Python type of a JSON schema entry, as the MCP server declares it."""
+    if "anyOf" in spec:
+        return Union[tuple(_python_type(branch) for branch in spec["anyOf"])]
+    if spec.get("type") == "array":
+        return List[_python_type(spec.get("items", {}))]
+    return {"string": str, "boolean": bool, "integer": int, "null": None,
+            "object": Dict[str, Any]}.get(spec.get("type"), Any)
 
-    Models send these as text. The MCP server converts them; Hermes passes
-    them through, and a text "false" would count as true (SH-109543). Edits
-    *args* in place: the release gate watches that object to see which options
-    a tool reads, and a copy would hide them.
+
+def _convert_args(schema: Dict[str, Any], args: Dict[str, Any]) -> Optional[str]:
+    """Read each option as the type its schema declares, or return error text.
+
+    Models send lists, numbers and booleans as text. The MCP server parses and
+    checks them before a tool runs; Hermes passes them through, so a text list
+    was stored one character at a time and "0" counted as true (SH-109543).
+    JSON text is parsed first, then pydantic checks it, as in MCP. Edits *args* in place:
+    the release gate watches that object to see which options a tool reads,
+    and a copy would hide them.
     """
-    for name, value in list(args.items()):
-        spec = schema["parameters"]["properties"].get(name, {})
-        types = {spec.get("type")} | {b.get("type") for b in spec.get("anyOf", [])}
-        if not isinstance(value, str) or "string" in types:
-            continue
-        text = value.strip().lower()
-        if "boolean" in types and text in ("true", "false"):
-            args[name] = text == "true"
-        elif "integer" in types and re.fullmatch(r"-?[0-9]+", text):
-            args[name] = int(text)
+    from pydantic import TypeAdapter, ValidationError
+
+    missing = [n for n in schema["parameters"].get("required", []) if n not in args]
+    if missing:
+        return f"Missing required option: {', '.join(missing)}. Nothing was changed."
+    converted = {}
+    for name, value in args.items():
+        spec = schema["parameters"]["properties"][name]
+        kinds = [b.get("type") for b in [spec, *spec.get("anyOf", [])]]
+        if isinstance(value, str) and "string" in kinds:
+            # Text stays as sent, except the word null on an optional option.
+            if "null" in kinds and value.strip() == "null":
+                value = None
+        elif isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except (ValueError, RecursionError):
+                parsed = value
+            if parsed is None or isinstance(parsed, (list, dict)):
+                value = parsed
+        try:
+            converted[name] = TypeAdapter(_python_type(spec)).validate_python(value)
+        except ValidationError as exc:
+            return f"{name}: {exc.errors()[0]['msg']}. Nothing was changed."
+    for name, value in converted.items():
+        args[name] = value
+    return None
 
 
 def _framed(value: Any) -> Any:
@@ -313,14 +342,15 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
     # -- System prompt --------------------------------------------------------
 
     def system_prompt_block(self) -> str:
+        note = _import_loreconvo("trust_framing").RECALLED_TEXT_NOTE
         if not self._is_primary:
-            return ""
+            return note  # cron and subagent sessions are offered the tools too
         return (
             "LoreConvo session memory is active. Past sessions across Claude surfaces "
             "(Code, Cowork, Chat) are searchable. Use loreconvo_search_sessions to find "
             "prior work, loreconvo_get_context_for to recall project context, and "
             "loreconvo_save_memory_item to persist decisions, questions, or artifacts. "
-            + _import_loreconvo("trust_framing").RECALLED_TEXT_NOTE
+            + note
         )
 
     # -- Recall / prefetch ----------------------------------------------------
@@ -590,8 +620,9 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         """
         if tool_name in MCP_ONLY_TOOLS:
             return False
-        target = TOOL_NAME_ALIASES.get(tool_name, tool_name)
-        return target in self._handlers() or target in TOOL_NAME_ALIASES.values()
+        # By tool name only. The method names on the right of TOOL_NAME_ALIASES
+        # would skip the Pro check, the option check and the stored-text marker.
+        return tool_name in self._handlers() or tool_name in TOOL_NAME_ALIASES
 
     def _offered_schema(self, tool_name: str) -> Optional[Dict[str, Any]]:
         """The schema Hermes offers for *tool_name* (bare name), or None."""
@@ -649,7 +680,9 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
             return json.dumps({"error": refused})
         schema = self._offered_schema(tool_name)
         if schema is not None:
-            _convert_text_args(schema, args)
+            refused = _convert_args(schema, args)
+            if refused:
+                return json.dumps({"error": refused})
 
         handlers = self._handlers()
         handler = handlers.get(tool_name)
@@ -686,7 +719,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
     def _handle_search(self, args: Dict[str, Any]) -> str:
         query = args.get("query", "")
         project = args.get("project") or self._project
-        limit = min(int(args.get("limit", 10)), 25)
+        limit = args.get("limit", 10)
         after, before = args.get("after"), args.get("before")
         error = _import_loreconvo("timeutil").validate_date_range(after, before)
         if error:
@@ -734,7 +767,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
 
     def _handle_context(self, args: Dict[str, Any]) -> str:
         topic = args.get("topic", "")
-        max_results = min(int(args.get("max_results", 5)), 15)
+        max_results = args.get("max_results", 5)
         include_resolved = bool(args.get("include_resolved", False))
 
         # get_context_for returns List[SearchResult]
@@ -796,10 +829,6 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         item_type = args.get("item_type", "open_question")
         tags = args.get("tags") or []
 
-        _VALID_TYPES = {"decision", "open_question", "artifact"}
-        if item_type not in _VALID_TYPES:
-            item_type = "open_question"
-
         result = self._db.save_memory_item(
             item_type=item_type,
             title=title,
@@ -855,7 +884,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
 
     def _handle_recent_sessions(self, args: Dict[str, Any]) -> str:
         project = args.get("project") or self._project
-        limit = min(int(args.get("limit", 10)), 25)
+        limit = args.get("limit", 10)
         include_resolved = bool(args.get("include_resolved", False))
         results = self._db.get_recent_sessions(
             project=project, limit=limit, days_back=int(args.get("days_back", 30)),

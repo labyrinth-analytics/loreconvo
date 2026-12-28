@@ -18,8 +18,17 @@
   `configure_agent_context`, `link_sessions`, `rebuild_index_status`,
   `create_project`, `get_skill_history`, `get_retrieval_health`,
   `get_anti_patterns`, `query_memory_items`, `transition_memory_item` and
-  `update_memory_item`. Hermes tools also read "true", "false" and whole numbers
-  sent as text, as the MCP server does.
+  `update_memory_item`. `rebuild_index_status` no longer asks for Pro in Hermes.
+- SH-109543: Hermes tools now read lists, objects, booleans and numbers sent as
+  text the way the MCP server does, and refuse a missing required option or a
+  value of the wrong type without changing anything. Before this, a list sent as text to `save_session` was
+  stored one character at a time.
+- SH-109543: Hermes no longer cuts `search_sessions` and `get_recent_sessions` to
+  25 results or `get_context_for` to 15, and `save_memory_item` refuses an
+  unknown `item_type` instead of saving an open question.
+- SH-109543: Hermes runs only the tools it offers. Internal method names sent as
+  a tool name are refused. Scheduled and subagent Hermes sessions now also get
+  the explanation of the stored-text marker.
 - SH-109551: Hermes tools now mark recalled summaries, decisions and open
   questions as past data rather than instructions, as the MCP tools do.
 - SH-109553: eight more tools now mark stored text the same way, on MCP and in
