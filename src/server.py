@@ -60,7 +60,7 @@ from core.onboard_tool import run_onboard as _run_onboard, _config_path as _onbo
 from core.timeutil import validate_date_range as _validate_date_range
 from core.session_id_resolver import resolve_session_id, resolve_session_ids
 from core import trust_framing
-from core.trust_framing import frame_recalled as _framed
+from core.trust_framing import frame_recalled as _framed, frame_result
 from core.storage_core import ALLOWED_SURFACES
 from compat_check import check as _compat_check, emit_startup_warnings as _compat_emit
 from update_check import cached_status as _update_status, start_background_check as _start_update_check
@@ -1148,9 +1148,9 @@ def get_related_sessions(
             If both are provided, they must match.
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=True)
-    return _get_db().related_sessions_payload(
+    return frame_result("get_related_sessions", _get_db().related_sessions_payload(
         session_id, limit=limit, min_shared_terms=min_shared_terms
-    )
+    ))
 
 
 @mcp.tool(title="Graph Session Map")
@@ -1386,7 +1386,8 @@ def vault_suggest(
         days_back: How far back to look (default 14 days)
         limit: Max suggestions to return (default 5)
     """
-    return _get_db().get_suggestions(project, persona, days_back, limit)
+    return frame_result(
+        "vault_suggest", _get_db().get_suggestions(project, persona, days_back, limit))
 
 
 @mcp.tool(title="Get License Tier")
@@ -1650,10 +1651,10 @@ def inspect_sessions(
             If both are provided, they must match.
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=False)
-    return _get_db().inspect_sessions_payload(
+    return frame_result("inspect_sessions", _get_db().inspect_sessions_payload(
         session_id=session_id, search=search, tag=tag, surface=surface,
         since=since, limit=limit, show_stats=show_stats,
-    )
+    ))
 
 
 @mcp.tool(title="Get Usage Stats")
@@ -1732,13 +1733,13 @@ def consolidate_memories(
             LORECONVO_CONSOLIDATION_DEDUP environment variable; an explicit
             argument always overrides the env var.
     """
-    return _get_db().consolidate_memories_payload(
+    return frame_result("consolidate_memories", _get_db().consolidate_memories_payload(
         project=project,
         surface=surface,
         max_sessions=max_sessions,
         mode=mode,
         dedup=dedup,
-    )
+    ))
 
 
 @mcp.tool(title="Get Memory Digest")
@@ -1767,9 +1768,9 @@ def get_memory_digest(
         max_tokens: Truncate digest_markdown to this estimated token limit (len // 4).
                     Default 2000. If truncated, appends [TRUNCATED] marker.
     """
-    return _get_db().memory_digest_payload(
+    return frame_result("get_memory_digest", _get_db().memory_digest_payload(
         project, surface, disable=disable, max_tokens=max_tokens
-    )
+    ))
 
 
 @mcp.tool(title="Set Session Expiry")
@@ -1964,7 +1965,9 @@ def get_anti_patterns(
     if not isinstance(limit, int) or limit < 1 or limit > 100:
         return [{"error": "limit must be an integer 1-100", "status": "error"}]
 
-    return _get_db().get_anti_patterns(topic=topic, limit=limit, project=project)
+    return frame_result(
+        "get_anti_patterns",
+        _get_db().get_anti_patterns(topic=topic, limit=limit, project=project))
 
 
 @mcp.tool(title="Tag Session as Anti-Pattern")
@@ -2124,12 +2127,12 @@ def query_memory_items(
         chain_for: Id of a decision; returns that decision's whole
             supersession chain.
     """
-    return _get_db().query_memory_items(
+    return frame_result("query_memory_items", _get_db().query_memory_items(
         item_type=item_type, project=project, status=status,
         artifact_type=artifact_type, days=days, limit=limit,
         older_than_days=older_than_days, superseded=superseded,
         chain_for=chain_for,
-    )
+    ))
 
 
 @mcp.tool(title="Transition Memory Item")
@@ -2200,7 +2203,9 @@ def list_dream_proposals(project: str, include_stale: bool = False) -> dict:
         project: Project to list.
         include_stale: Also return pending proposals whose item or evidence is gone.
     """
-    return correcting_dream.list_proposals(_get_db(), project, include_stale)
+    return frame_result(
+        "list_dream_proposals",
+        correcting_dream.list_proposals(_get_db(), project, include_stale))
 
 
 @mcp.tool(title="Resolve Dream Proposal")

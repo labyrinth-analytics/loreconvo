@@ -174,6 +174,38 @@ def frame_recalled(value):
     return value
 
 
+# Which result keys hold stored free text, by tool (SH-109553). For tools whose
+# result is built by a shared core method that the fallback script and CLI also
+# use; the MCP server and the Hermes provider both frame at their own edge with
+# frame_result(). test_trust_framing_mcp.py fails for any tool missing here.
+_SESSION_TEXT = frozenset({"summary", "summary_preview", "decisions", "open_questions"})
+_DIGEST_TEXT = frozenset({"digest_markdown", "decisions", "open_questions", "known_stack"})
+RECALLED_FIELDS = {
+    "inspect_sessions": _SESSION_TEXT,
+    "get_anti_patterns": _SESSION_TEXT,
+    "vault_suggest": _SESSION_TEXT,
+    "get_related_sessions": _SESSION_TEXT,
+    "query_memory_items": frozenset({"title", "body", "closed_reason"}),
+    "consolidate_memories": _DIGEST_TEXT,
+    "get_memory_digest": _DIGEST_TEXT,
+    "list_dream_proposals": frozenset({"item_title", "evidence_quote", "reason"}),
+}
+
+
+def frame_result(tool, result):
+    """Return *result* with *tool*'s stored-text fields framed, at any depth."""
+    fields = RECALLED_FIELDS.get(tool, frozenset())
+
+    def walk(value):
+        if isinstance(value, dict):
+            return {k: frame_recalled(v) if k in fields else walk(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return value
+
+    return walk(result) if fields else result
+
+
 def unwrap_untrusted(text):
     """Return the body of a wrap_untrusted() block; other values unchanged.
 
@@ -183,6 +215,8 @@ def unwrap_untrusted(text):
     """
     if isinstance(text, list):
         return [unwrap_untrusted(t) for t in text]
+    if isinstance(text, dict):
+        return {k: unwrap_untrusted(v) for k, v in text.items()}
     if not isinstance(text, str) or not text.startswith("<!-- " + _MARKER + "#"):
         return text
     open_end = text.find("\n-->\n")

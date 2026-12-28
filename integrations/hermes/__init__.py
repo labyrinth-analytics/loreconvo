@@ -117,6 +117,12 @@ def _framed(value: Any) -> Any:
     return _import_loreconvo("trust_framing").frame_recalled(value)
 
 
+def _framed_result(tool_name: str, result: Any) -> str:
+    """JSON reply for *tool_name* with its stored-text fields framed, as MCP does."""
+    result = _import_loreconvo("trust_framing").frame_result(tool_name, result)
+    return json.dumps(result, default=str)
+
+
 def _resolve_db_path(hermes_home: Any = None) -> Optional[Path]:
     """Pick the DB path. None means default discovery (LORECONVO_DB / shared)."""
     if os.environ.get("LORECONVO_DB"):
@@ -577,6 +583,9 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         # MCP_ONLY_TOOLS checks.
         if tool_name.startswith(TOOL_NAME_PREFIX):
             tool_name = tool_name[len(TOOL_NAME_PREFIX):]
+        # An old name (get_context, save_memory) is the same tool as the new one.
+        if TOOL_NAME_ALIASES.get(tool_name) in self._handlers():
+            tool_name = TOOL_NAME_ALIASES[tool_name]
 
         # Pro gating (matches MCP server behavior).
         try:
@@ -622,8 +631,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         try:
             db_method = getattr(self._db, db_method_name, None)
             if callable(db_method):
-                result = db_method(**args)
-                return json.dumps(result, default=str)
+                return _framed_result(tool_name, db_method(**args))
         except Exception as exc:
             logger.debug("LoreConvo tool %s dispatch failed: %s", tool_name, exc)
             return json.dumps({"error": str(exc)})
@@ -901,7 +909,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
             digest = self._db.memory_digest_payload(
                 project=project, surface=args.get("surface"), disable=args.get("disable"),
                 max_tokens=int(args.get("max_tokens", 2000)))
-            return json.dumps(digest, default=str)
+            return _framed_result("get_memory_digest", digest)
         except Exception as exc:
             return json.dumps({"error": str(exc)})
 
@@ -940,8 +948,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
 
     def _handle_inspect_sessions(self, args: Dict[str, Any]) -> str:
         try:
-            result = self._db.inspect_sessions_payload(**args)
-            return json.dumps(result, default=str)
+            return _framed_result("inspect_sessions", self._db.inspect_sessions_payload(**args))
         except Exception as exc:
             return json.dumps({"error": str(exc)})
 

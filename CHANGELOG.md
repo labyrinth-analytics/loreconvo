@@ -14,6 +14,13 @@
   no longer offered to the model. They remain available through the MCP server.
 - SH-109551: Hermes tools now mark recalled summaries, decisions and open
   questions as past data rather than instructions, as the MCP tools do.
+- SH-109553: eight more tools now mark stored text the same way, on MCP and in
+  Hermes: `inspect_sessions`, `query_memory_items`, `get_anti_patterns`,
+  `vault_suggest`, `get_related_sessions`, `get_memory_digest`,
+  `consolidate_memories` and `list_dream_proposals` (MCP only). UPGRADE NOTE:
+  the text in these fields now has a marker before and after it, so a client
+  that compares it with stored text must allow for that. Exports, the fallback
+  script and the CLI are unchanged.
 - SH-109548: Hermes tools now honor every option they offer. Before this,
   `save_memory_item` replied "saved" but stored an empty body under the current
   project; `save_session` dropped decisions, artifacts, open questions, skills,
