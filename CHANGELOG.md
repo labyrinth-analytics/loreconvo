@@ -21,6 +21,10 @@
   the text in these fields now has a marker before and after it, so a client
   that compares it with stored text must allow for that. Exports, the fallback
   script and the CLI are unchanged.
+- SH-109588: the marker around stored text is now one short line before and one
+  after (about 140 characters, down from about 690). The full explanation moved
+  to the MCP server instructions and the Hermes system prompt. A client that
+  does not show server instructions to its model sees only the short label.
 - SH-109548: Hermes tools now honor every option they offer. Before this,
   `save_memory_item` replied "saved" but stored an empty body under the current
   project; `save_session` dropped decisions, artifacts, open questions, skills,

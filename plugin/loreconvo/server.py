@@ -186,7 +186,8 @@ mcp = FastMCP(
         "project is a snake_case workspace identifier, "
         "tags use conventions status:*, priority:*, agent:* (see your setup doc), "
         "skills_used lists skill names invoked (not tool names). "
-        "Agents tag sessions with agent:<name> -- not the surface field."
+        "Agents tag sessions with agent:<name> -- not the surface field. "
+        + trust_framing.RECALLED_TEXT_NOTE
     )
 )
 
