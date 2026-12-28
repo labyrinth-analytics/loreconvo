@@ -63,6 +63,8 @@ MCP_ONLY_TOOLS = {
 # - external_*: reads another tool's transcripts from the user's home, which is
 #   not limited to the active profile.
 # - lore_session_id(s): alias for a Claude Desktop bridge that drops session_id.
+#   Hermes needs no alias: its memory manager passes a tool's session_id through
+#   unchanged and gives its own session id to initialize() (checked on v1.1.1).
 _ALIAS = {"lore_session_id"}
 HIDDEN_PARAMS: Dict[str, set] = {
     "export_sessions": {"output_path"},
@@ -110,10 +112,9 @@ def _import_loreconvo(module: str):
     import importlib
     return importlib.import_module(f"loreconvo.core.{module}")
 
-def _framed(texts: Any) -> list:
+def _framed(value: Any) -> Any:
     """Wrap recalled text in the same untrusted-data boundary as the MCP tools."""
-    wrap = _import_loreconvo("trust_framing").wrap_untrusted
-    return [wrap(t) if t else t for t in (texts or [])]
+    return _import_loreconvo("trust_framing").frame_recalled(value)
 
 
 def _resolve_db_path(hermes_home: Any = None) -> Optional[Path]:
@@ -667,8 +668,8 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                 "title": getattr(s, "title", ""),
                 "date": getattr(s, "start_date", ""),
                 "surface": getattr(s, "surface", ""),
-                "summary": (getattr(s, "summary", "") or "")[:300],
-                "decisions": getattr(s, "decisions", []),
+                "summary": _framed((getattr(s, "summary", "") or "")[:300]),
+                "decisions": _framed(getattr(s, "decisions", [])),
                 "tags": getattr(s, "tags", []),
                 "match_score": getattr(sr, "match_score", 0.0),
                 "passages": _framed(sr.passages),
@@ -719,7 +720,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                 "id": getattr(s, "id", ""),
                 "title": getattr(s, "title", ""),
                 "date": getattr(s, "start_date", ""),
-                "summary": (getattr(s, "summary", "") or "")[:200],
+                "summary": _framed((getattr(s, "summary", "") or "")[:200]),
                 "match_score": getattr(sr, "match_score", 0.0),
                 "passages": _framed(sr.passages),
             })
@@ -735,8 +736,8 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
             "found": True,
             "session_count": len(sessions),
             "sessions": sessions,
-            "decisions": decisions[:10],
-            "open_questions": questions[:5],
+            "decisions": _framed(decisions[:10]),
+            "open_questions": _framed(questions[:5]),
             "question_status": question_status,
         })
 
@@ -819,7 +820,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                 "title": getattr(s, "title", ""),
                 "date": getattr(s, "start_date", ""),
                 "surface": getattr(s, "surface", ""),
-                "summary": (getattr(s, "summary", "") or "")[:300],
+                "summary": _framed((getattr(s, "summary", "") or "")[:300]),
                 "tags": getattr(s, "tags", []),
                 # Same untrusted-data boundary as MCP get_recent_sessions.
                 "open_questions": _framed(getattr(s, "open_questions", [])),
@@ -844,15 +845,15 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
             "title": getattr(s, "title", ""),
             "date": getattr(s, "start_date", ""),
             "surface": getattr(s, "surface", ""),
-            "summary": (getattr(s, "summary", "") or "")[:500],
-            "decisions": getattr(s, "decisions", []),
+            "summary": _framed((getattr(s, "summary", "") or "")[:500]),
+            "decisions": _framed(getattr(s, "decisions", [])),
             "tags": getattr(s, "tags", []),
             "project": getattr(s, "project", ""),
             "end_date": s.end_date,
             "artifacts": s.artifacts,
             "skills_used": s.skills_used,
             "open_questions": _framed(s.open_questions),
-            "reasoning_notes": _framed([s.reasoning_notes])[0],
+            "reasoning_notes": _framed(s.reasoning_notes),
         })
 
     def _handle_get_project(self, args: Dict[str, Any]) -> str:

@@ -60,6 +60,7 @@ from core.onboard_tool import run_onboard as _run_onboard, _config_path as _onbo
 from core.timeutil import validate_date_range as _validate_date_range
 from core.session_id_resolver import resolve_session_id, resolve_session_ids
 from core import trust_framing
+from core.trust_framing import frame_recalled as _framed
 from core.storage_core import ALLOWED_SURFACES
 from compat_check import check as _compat_check, emit_startup_warnings as _compat_emit
 from update_check import cached_status as _update_status, start_background_check as _start_update_check
@@ -533,18 +534,6 @@ def get_recent_sessions(
         }
         for s in sessions
     ]
-
-
-def _framed(value):
-    """Frame stored session text as untrusted recall (SH-106804).
-
-    Strings and lists of strings are wrapped; empty values pass through.
-    """
-    if isinstance(value, str):
-        return trust_framing.wrap_untrusted(value) if value else value
-    if isinstance(value, list):
-        return [_framed(v) for v in value]
-    return value
 
 
 @mcp.tool(title="Get Session")

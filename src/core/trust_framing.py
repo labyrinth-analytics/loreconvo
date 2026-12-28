@@ -160,6 +160,20 @@ def wrap_untrusted(body, *, session_nonce=None):
     close_block = _CLOSE_TEMPLATE.format(nonce=session_nonce)
     return f"{open_block}\n{neutralized}\n{close_block}"
 
+
+def frame_recalled(value):
+    """Frame stored session text as untrusted recall (SH-106804).
+
+    Strings and lists of strings are wrapped; empty values pass through.
+    Shared by the MCP server and the Hermes provider.
+    """
+    if isinstance(value, str):
+        return wrap_untrusted(value) if value else value
+    if isinstance(value, list):
+        return [frame_recalled(v) for v in value]
+    return value
+
+
 def unwrap_untrusted(text):
     """Return the body of a wrap_untrusted() block; other values unchanged.
 

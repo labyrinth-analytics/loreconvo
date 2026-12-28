@@ -12,6 +12,8 @@
 - SH-109542: the Hermes provider lists only tools it can run. 15 tools that
   always returned an error in Hermes, including the correcting-dream tools, are
   no longer offered to the model. They remain available through the MCP server.
+- SH-109551: Hermes tools now mark recalled summaries, decisions and open
+  questions as past data rather than instructions, as the MCP tools do.
 - SH-109548: Hermes tools now honor every option they offer. Before this,
   `save_memory_item` replied "saved" but stored an empty body under the current
   project; `save_session` dropped decisions, artifacts, open questions, skills,
