@@ -66,7 +66,7 @@ ensure_schema = _storage.ensure_schema
 sanitize_fts_query = _storage.sanitize_fts_query
 discover_loreconvo_db = _storage.discover_loreconvo_db
 session_visibility_clause = _storage.session_visibility_clause
-normalize_project_name = _storage.normalize_project_name
+project_key = _storage.project_key
 
 
 # -- Tier enforcement (SH-100324: parity with MCP server's save_session) --
@@ -452,9 +452,9 @@ def search_rows(args):
     conn = db.conn
     include_external = getattr(args, "include_external", False)
     include_expired = getattr(args, "include_expired", False)
-    project = normalize_project_name(getattr(args, "project", None))
+    project = getattr(args, "project", None)
     project_sql = " AND {col} = ?" if project else ""
-    project_params = [project] if project else []
+    project_params = [project_key(project)] if project else []
 
     try:
         results = db.search_sessions(

@@ -702,12 +702,25 @@ _AGENT_CONTEXT_ERROR_MESSAGES = {
 }
 
 
+def _stored_strings(raw: Optional[str]) -> List[str]:
+    """The strings of a stored JSON list; [] for a damaged value, which must
+    not keep the store from opening."""
+    try:
+        value = json.loads(raw or "[]")
+    except ValueError:
+        value = None
+    if not isinstance(value, list):
+        logger.warning("ignored a damaged stored list")
+        return []
+    return [v for v in value if isinstance(v, str)]
+
+
 class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMixin):
     def __init__(self, config: Optional[Config] = None):
         self.config = config or Config()
         self.config.ensure_db_dir()
         # The hooks log to ~/.loreconvo wherever the database is.
-        for data_dir in {os.path.dirname(self.config.db_path), str(Path.home() / ".loreconvo")}:
+        for data_dir in {os.path.dirname(self.config.db_path), os.path.expanduser("~/.loreconvo")}:
             remediate_permissions(data_dir)
         # In-process write serialization for multi-statement mutations. Also
         # guards reopening self._conn so the idle watchdog's release cannot
@@ -912,7 +925,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         def renames(table, column="project"):
             names = [r[0] for r in self.conn.execute(
                 f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL")]
-            return [(project_key(n), n) for n in names if project_key(n) not in ("", n)]
+            return [(project_key(n), n) for n in names if project_key(n) != n]
 
         projects = renames("projects", "name")
         configs = renames("agent_context_configs")
@@ -965,7 +978,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             def join(column):
                 texts = [t for t in (kept[column], moved[column]) if t]
                 return "\n\n".join(dict.fromkeys(texts)) or None
-            skills = json.loads(kept["expected_skills"] or "[]") + json.loads(moved["expected_skills"] or "[]")
+            skills = _stored_strings(kept["expected_skills"]) + _stored_strings(moved["expected_skills"])
             values = [join("description"), json.dumps(list(dict.fromkeys(skills))),
                       kept["default_persona"] or moved["default_persona"], join("instructions"),
                       kept["created_at"]]
@@ -980,23 +993,30 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
     @staticmethod
     def _merge_agent_context_configs(conn, new: str, old: str) -> None:
-        """Move agent configs to the name `new`; an agent with both gets the topics of both."""
-        for row in conn.execute("SELECT agent_name, topics_json FROM agent_context_configs "
-                                "WHERE project = ?", (old,)).fetchall():
-            kept = conn.execute("SELECT topics_json FROM agent_context_configs WHERE agent_name = ? "
-                                "AND project = ?", (row["agent_name"], new)).fetchone()
+        """Move agent configs to the name `new`.
+
+        An agent with a config under both names keeps the one in use; if both
+        or neither are in use, one config gets the topics of both.
+        """
+        where = "WHERE agent_name = ? AND project = ?"
+        for row in conn.execute("SELECT * FROM agent_context_configs WHERE project = ?", (old,)).fetchall():
+            agent = row["agent_name"]
+            kept = conn.execute(f"SELECT * FROM agent_context_configs {where}", (agent, new)).fetchone()
+            in_use = [bool(r and r["enabled"] and r["status"] == "active") for r in (kept, row)]
+            if kept is not None and in_use == [False, True]:
+                conn.execute(f"DELETE FROM agent_context_configs {where}", (agent, new))
+                kept = None
             if kept is None:
-                conn.execute("UPDATE agent_context_configs SET project = ? WHERE agent_name = ? "
-                             "AND project = ?", (new, row["agent_name"], old))
+                conn.execute(f"UPDATE agent_context_configs SET project = ? {where}", (new, agent, old))
                 continue
-            topics = list(dict.fromkeys(json.loads(kept["topics_json"]) + json.loads(row["topics_json"])))
-            if len(topics) > MAX_TOPICS_PER_CONFIG:
-                logger.warning("agent context of %s for %s: kept %d of %d topics",
-                               row["agent_name"], new, MAX_TOPICS_PER_CONFIG, len(topics))
-            conn.execute("UPDATE agent_context_configs SET topics_json = ? WHERE agent_name = ? AND project = ?",
-                         (json.dumps(topics[:MAX_TOPICS_PER_CONFIG]), row["agent_name"], new))
-            conn.execute("DELETE FROM agent_context_configs WHERE agent_name = ? AND project = ?",
-                         (row["agent_name"], old))
+            if in_use[0] == in_use[1]:
+                topics = list(dict.fromkeys(_stored_strings(kept["topics_json"]) + _stored_strings(row["topics_json"])))
+                if len(topics) > MAX_TOPICS_PER_CONFIG:
+                    logger.warning("agent context of %s for %s: kept %d of %d topics",
+                                   agent, new, MAX_TOPICS_PER_CONFIG, len(topics))
+                conn.execute(f"UPDATE agent_context_configs SET topics_json = ? {where}",
+                             (json.dumps(topics[:MAX_TOPICS_PER_CONFIG]), agent, new))
+            conn.execute(f"DELETE FROM agent_context_configs {where}", (agent, old))
 
     def _migrate_normalize_project_names(self):
         """Normalize all existing project names (SH-103918).
@@ -2359,7 +2379,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             fetch_limit = min(limit * 4, 400)
             fts_results = self.search_sessions(
                 query=topic_clean,
-                project=project_clean,
+                project=project,
                 limit=fetch_limit,
             )
             if not fts_results:

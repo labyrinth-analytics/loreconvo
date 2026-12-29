@@ -1037,7 +1037,7 @@ def purge_verbatim(conn: sqlite3.Connection, scope_type: str, scope_value=None) 
             raise ValueError("scope_value required for project scope")
         where_chunk = "WHERE session_id IN (SELECT id FROM sessions WHERE project = ?)"
         where_source = "WHERE session_id IN (SELECT id FROM sessions WHERE project = ?)"
-        params = [scope_value]
+        params = [project_key(scope_value)]
     elif scope_type == 'all':
         where_chunk = ""
         where_source = ""

@@ -11,7 +11,8 @@
   session start, digests, consolidation, memory items, dream proposals, projects, exports,
   imports, the graph and agent context. Opening the store renames older rows in
   `projects`, `memory_items`, `dream_proposals` and `agent_context_configs`; two spellings
-  of one project are merged and nothing is dropped.
+  of one project are merged. No session, item or project text is dropped; an agent keeps
+  at most ten topics.
 - SH-109648: opt-in consolidation found no sessions for a project folder with
   capital letters, because the store keeps project names in lower case. The runner now
   uses the stored form.

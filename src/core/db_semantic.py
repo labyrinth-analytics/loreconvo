@@ -225,7 +225,7 @@ class SemanticMixin:
         if before is not None:
             sql += " AND start_date < ?"
             params.append(before)
-        if project:
+        if project is not None:
             sql += " AND project = ?"
             params.append(_db().project_key(project))
         rows = self.conn.execute(sql, params).fetchall()
