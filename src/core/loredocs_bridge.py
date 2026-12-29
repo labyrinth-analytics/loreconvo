@@ -337,7 +337,8 @@ def write_cross_product_link(
 ) -> str:
     """Write a single cross-product link. Mirrors VaultStorage._write_cross_product_link.
 
-    Manual links are always free-tier accessible (tier_required='free').
+    Manual links are stored with tier_required='free', matching the rows LoreDocs
+    writes. That column is not a license check; link_session_to_doc makes that one.
     If a manual link is requested and an auto link already exists for this pair,
     the auto link is upgraded to manual. The pair is matched in EITHER direction
     (SH-106805): a loredocs->loreconvo auto row written by LoreDocs satisfies a
@@ -436,17 +437,21 @@ def link_session_to_doc(
 ) -> Dict[str, Any]:
     """Write a manual cross-product link from a LoreConvo session to a LoreDocs doc.
 
-    Checks vault opt-out, doc existence, and vault existence.
-    Manual links use embedding_model='manual', dim=0, tier_required='free'
-    (manual links are free-tier accessible per architecture decision).
+    Requires Pro (SH-109606). Checks vault opt-out, doc existence, and vault
+    existence. Manual links use embedding_model='manual', dim=0,
+    tier_required='free'.
 
     Returns dict with ok, reason (on failure), session_id, doc_id.
 
     Raises:
         LoreDocsSchemaError: cross_product_links table missing or wrong shape.
     """
-    # Manual links allowed for all tiers per architecture decision.
-    # is_pro only gates auto-links; manual links pass through.
+    if not is_pro:
+        return {
+            "ok": False,
+            "tier_gate": "pro_required",
+            "reason": "Cross-product linking requires Pro tier.",
+        }
 
     with _connect_readwrite(db_path) as conn:
         _verify_schema(conn)

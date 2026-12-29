@@ -21,6 +21,10 @@
   `update_memory_item`. `rebuild_index_status` no longer asks for Pro in Hermes.
 - SH-109604: `vault_suggest` no longer asks for Pro in Hermes. It is free, as on
   MCP.
+- SH-109606: `session_link_doc` now needs LoreConvo Pro on MCP and in the
+  fallback script (`--session-link-doc`), as the README says and Hermes already
+  did. UPGRADE NOTE: without a license it now replies "Cross-product linking
+  requires Pro tier." and links nothing. Links already made are kept.
 - SH-109543: Hermes tools now read lists, objects, booleans and numbers sent as
   text the way the MCP server does, and refuse a missing required option or a
   value of the wrong type without changing anything. Before this, a list sent as text to `save_session` was

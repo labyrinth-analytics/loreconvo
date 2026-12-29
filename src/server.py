@@ -1827,8 +1827,8 @@ def get_docs_for_session(session_id: str | None = None, limit: int = 5, lore_ses
 def session_link_doc(*, session_id: str | None = None, doc_id: str, vault_id: str, lore_session_id: str | None = None) -> dict:
     """Create a manual cross-product link from a LoreConvo session to a LoreDocs doc.
 
-    Manual links are accessible on all tiers. The target doc must not be in a
-    vault with cross_link_opt_out enabled. Both products must be installed.
+    Requires LoreConvo Pro. The target doc must not be in a vault with
+    cross_link_opt_out enabled. Both products must be installed.
 
     Args:
         session_id  -- LoreConvo session UUID
@@ -1846,6 +1846,7 @@ def session_link_doc(*, session_id: str | None = None, doc_id: str, vault_id: st
                    unreachable: <detail>" | "LoreDocs schema too old: <detail>"
                    | "vault not found" | "vault has cross-linking disabled"
                    | "document not found"
+        tier_gate   -- "pro_required" when refused for lack of a Pro license
     """
     session_id = resolve_session_id(session_id, lore_session_id, required=True)
     return session_link_doc_payload(

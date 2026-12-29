@@ -639,8 +639,7 @@ manual links sorted first, stale-embedding auto-links flagged with
 ### session_link_doc
 
 Manually create a cross-product link from a LoreConvo session to a LoreDocs
-document. Manual links are available on all tiers (not Pro-gated) -- only the
-automatic discovery in `get_docs_for_session` requires Pro.
+document. Requires LoreConvo Pro.
 
 **When Claude uses this tool:**
 > You: "Link this session to the architecture doc we just wrote."
@@ -662,6 +661,7 @@ Returns `{"ok": true, "session_id": "...", "doc_id": "..."}` on success, or
 | `LoreDocs not installed` | No LoreDocs database found on this machine. |
 | `LoreDocs installed but unreachable: <detail>` | LoreDocs is installed but its database could not be opened. |
 | `LoreDocs schema too old: <detail>` | LoreDocs is installed but its database predates cross-product linking support -- upgrade LoreDocs. |
+| `Cross-product linking requires Pro tier.` | No LoreConvo Pro license. The reply also has `"tier_gate": "pro_required"`, and nothing is linked. |
 | `vault not found` | The given `vault_id` does not exist in LoreDocs. |
 | `vault has cross-linking disabled` | The vault has cross-product linking opted out. |
 | `document not found` | The given `doc_id` does not exist (or was deleted) in that vault. |

@@ -1693,7 +1693,7 @@ def main():
     # LoreDocs cross-linking + correcting dream (SH-108896)
     parser.add_argument("--session-link-doc", type=str, dest="session_link_doc",
                         metavar="SESSION_ID",
-                        help="Manually link a session to a LoreDocs doc "
+                        help="Manually link a session to a LoreDocs doc, Pro only "
                              "(session_link_doc); requires --doc-id and --vault-id")
     parser.add_argument("--doc-id", type=str, dest="doc_id",
                         help="With --session-link-doc: LoreDocs document ID")
