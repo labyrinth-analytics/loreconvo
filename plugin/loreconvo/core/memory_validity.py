@@ -71,6 +71,24 @@ def parse_utc(value) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def parse_session_start(value) -> datetime:
+    """A session's start_date -> aware UTC datetime. No timezone means local.
+
+    save_session accepts any ISO 8601 start_date, including a bare date, so a
+    strict parse here would drop that session's decisions from tracking
+    (SH-109616). The machine's CURRENT offset is used, exactly as
+    SessionDatabase._migrate_normalize_start_date_utc does when it rewrites the
+    same row on the next open, so a session does not move when that runs.
+    Dates typed for validity windows stay strict: see parse_utc.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("start_date must be a non-empty ISO-8601 string")
+    dt = parse_iso_utc(value.strip())
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.now().astimezone().tzinfo)
+    return dt.astimezone(timezone.utc)
+
+
 def validate_validity_window(valid_from, valid_until):
     """Check the ordering invariant valid_from <= valid_until for one memory item.
 
@@ -110,7 +128,7 @@ def decision_epoch_for(epochs, start_date) -> Optional[int]:
     no epoch covers the session (it predates nothing and postdates every
     closed epoch -- the writer would open a new epoch for it).
     """
-    s = parse_utc(start_date) if isinstance(start_date, str) else start_date
+    s = parse_session_start(start_date) if isinstance(start_date, str) else start_date
     for epoch, end in sorted(epochs, key=lambda e: e[0]):
         if end is None or s <= end:
             return epoch
@@ -176,7 +194,7 @@ def mirror_session_decisions(conn, session_id: str, now: str) -> int:
     except ValueError:
         return 0
     project = question_project(sess["project"])
-    start = parse_utc(sess["start_date"])
+    start = parse_session_start(sess["start_date"])
     created = 0
     seen = set()
     for text in decisions or []:

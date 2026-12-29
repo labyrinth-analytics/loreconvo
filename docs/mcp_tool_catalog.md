@@ -27,7 +27,7 @@ Save a session summary to persistent memory. Claude calls this at the end of a s
 | `tags` | list of text | no | Freeform tags for categorization |
 | `skills_used` | list of text | no | Skills invoked during the session |
 | `project` | text | no | Project name to associate with |
-| `start_date` | text | no | ISO 8601 start time (defaults to now) |
+| `start_date` | text | no | ISO 8601 start time (defaults to now). Read as local time if it has no timezone. |
 | `end_date` | text | no | ISO 8601 end time |
 | `summarize` | boolean | no | Pass `true` to compress the summary via the summarizer provider and model you chose before saving. Requires `LORECONVO_SUMMARIZER_API_TYPE`, `LORECONVO_SUMMARIZER_MODEL` and `LORECONVO_SUMMARIZER_API_KEY` (see INSTALL.md, "Choosing a summarizer provider"; the generic `ANTHROPIC_API_KEY` is not used). Defaults to `false`. Falls back to saving the raw summary if nothing is chosen or the API call fails. |
 | `reasoning_notes` | text | no | Optional free-form text capturing the reasoning chain behind key decisions in this session -- why you made a particular choice, what alternatives were considered, or what constraints shaped the outcome. Stored separately from the summary. Not indexed for search. |

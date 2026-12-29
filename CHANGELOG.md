@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- SH-109616: a session saved with a start date that has no timezone
+  (`2026-12-28`) now has its decisions tracked; the date is read as local time. Before,
+  the save succeeded but its decisions never reached `memory_items`, the status
+  lookup in recall failed for that session set, and one such session stopped
+  `--backfill-decisions`. To add decisions from sessions saved earlier, run
+  `save_to_loreconvo.py --backfill-decisions --apply`.
 - SH-109542: the Hermes provider checks the Pro key of the active Hermes
   profile only. It no longer saves that key to the shared
   `~/.loreconvo/license.json`, and no longer falls back to that file or to the
