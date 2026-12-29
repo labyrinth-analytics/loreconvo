@@ -19,6 +19,8 @@
   `create_project`, `get_skill_history`, `get_retrieval_health`,
   `get_anti_patterns`, `query_memory_items`, `transition_memory_item` and
   `update_memory_item`. `rebuild_index_status` no longer asks for Pro in Hermes.
+- SH-109604: `vault_suggest` no longer asks for Pro in Hermes. It is free, as on
+  MCP.
 - SH-109543: Hermes tools now read lists, objects, booleans and numbers sent as
   text the way the MCP server does, and refuse a missing required option or a
   value of the wrong type without changing anything. Before this, a list sent as text to `save_session` was

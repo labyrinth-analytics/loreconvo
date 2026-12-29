@@ -19,16 +19,14 @@ logger = logging.getLogger(__name__)
 
 _SCHEMA_FILE = Path(__file__).resolve().parent / "hermes_tool_schemas.json"
 
-# Pro-only tool names (must match server.py gating).
-# Derived from grep 'is_pro' ron_skills/loreconvo/src/server.py lines 1018, 1207, 1682, 1727.
+# Pro-only tool names. Must match what MCP refuses without a license;
+# tests/test_hermes_mcp_parity.py compares the two (SH-109604).
 _PRO_ONLY_TOOLS: set[str] = {
     "export_for_anthropic",
     "get_docs_for_session",
     "get_related_sessions",
     "rebuild_index",
-    "vault_suggest",
     "session_link_doc",
-    "inject_agent_context",
 }
 
 
