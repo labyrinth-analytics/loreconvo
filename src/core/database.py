@@ -707,7 +707,7 @@ def _stored_strings(raw: Optional[str]) -> List[str]:
     not keep the store from opening."""
     try:
         value = json.loads(raw or "[]")
-    except ValueError:
+    except (ValueError, RecursionError):
         value = None
     if not isinstance(value, list):
         logger.warning("ignored a damaged stored list")
