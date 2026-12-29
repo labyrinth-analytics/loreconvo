@@ -662,8 +662,9 @@ python -m loreconvo.core.summarizer_backends --check
 
 The output includes `source: simple-config`.
 
-**Claude plugin install (SH-109288):** the plugin reads none of the variables above from your shell. Set
-four plugin settings instead: *Summarizer provider* (`summarizer_api_type`), *Summarizer model*
+**Plugin installs with a settings screen:** this applies only if the plugin's settings in Claude show Summarizer
+fields. An install from the Labyrinth Analytics marketplace has none and uses the variables above. A plugin
+that shows them reads none of those variables from your shell. Set its four settings instead: *Summarizer provider* (`summarizer_api_type`), *Summarizer model*
 (`summarizer_model`), *Summarizer base URL* (`summarizer_base_url`, `openai-compatible` only; your key is sent
 to this address, so use only a provider you trust) and *Summarizer API key* (`summarizer_api_key`, stored as
 a secret). The key setting is used only for the provider you name, never for the legacy Anthropic variable.

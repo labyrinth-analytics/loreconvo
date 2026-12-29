@@ -20,9 +20,9 @@
 - SH-109618: saving a resumed session again asks for a new LLM summary. Before, the
   basic text replaced the LLM one and stayed. An unchanged session is not
   summarized again, and reaching the daily cap no longer uses up a retry.
-- SH-109303: the Claude plugin refuses a half-filled key setting and ignores
+- SH-109303: the generated `plugin/` package refuses a half-filled key setting and ignores
   `LORECONVO_SUMMARIZER_BACKEND` from the shell.
-- SH-109618: summarizer messages in the Claude plugin name the plugin setting to
+- SH-109618: summarizer messages in the generated `plugin/` package name the plugin setting to
   change instead of an environment variable the plugin ignores.
 - SH-109616: a session saved with a start date that has no timezone
   (`2026-12-28`) now has its decisions tracked; the date is read as local time. Before,
@@ -91,7 +91,8 @@
 
 ### Changed
 
-- SH-109288: the Claude plugin gains three non-secret settings
+- SH-109288: the generated `plugin/` package (not the marketplace install, which
+  reads environment variables) gains three non-secret settings
   (`summarizer_api_type`, `summarizer_model`, `summarizer_base_url`) beside
   `summarizer_api_key`, feeding the explicit provider+model summarizer config.
   The key setting now feeds only `LORECONVO_SUMMARIZER_API_KEY`, never the
