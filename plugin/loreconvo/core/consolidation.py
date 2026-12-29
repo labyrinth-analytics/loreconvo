@@ -196,18 +196,19 @@ def check_proactive_consolidation(
 
     # Gate 5: SIGNAL COUNT CHECK
     if signal_count < min_signals:
-        logger.debug(f"Proactive trigger: signal_count={signal_count} < min={min_signals}, skipping")
+        logger.info(f"Proactive trigger: signal_count={signal_count} < min={min_signals}, skipping")
         return None
 
     # Gate 6: MESSAGE COUNT CHECK
     if message_count < min_messages:
-        logger.debug(f"Proactive trigger: message_count={message_count} < min={min_messages}, skipping")
+        logger.info(f"Proactive trigger: message_count={message_count} < min={min_messages}, skipping")
         return None
 
     # Gate 7: COOLDOWN CHECK
     try:
         row = db.execute(
-            "SELECT updated_at FROM memory_digests WHERE project = ? AND surface = ?",
+            "SELECT updated_at FROM memory_digests WHERE project = ? AND surface = ? "
+            "AND safety_invalidated = 0",  # a retired digest needs replacing now
             (project or "", surface)
         ).fetchone()
 
@@ -229,7 +230,7 @@ def check_proactive_consolidation(
                     logger.info(f"Proactive trigger: negative clock delta {delta:.1f}min, allowing run")
                 elif 0 <= delta < cooldown_minutes:
                     # Within cooldown -> skip
-                    logger.debug(f"Proactive trigger: cooldown active ({delta:.1f}min < {cooldown_minutes}min), skipping")
+                    logger.info(f"Proactive trigger: cooldown active ({delta:.1f}min < {cooldown_minutes}min), skipping")
                     return None
                 # else: cooldown elapsed, fall through to Gate 8
     except Exception as e:
@@ -285,6 +286,7 @@ class HeuristicConsolidator:
           'lock_held'    -- another consolidation is running
           'no_sessions'  -- no sessions found for this project/surface
         """
+        project = project or ""  # sessions without a project share one digest
         # Acquire OS-level lock to prevent concurrent runs
         lock_file = self._acquire_lock()
         if lock_file is None:

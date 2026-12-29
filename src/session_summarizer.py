@@ -236,7 +236,7 @@ def _open_db(db_path: str) -> sqlite3.Connection:
 def _fetch_session(conn: sqlite3.Connection, session_id: str):
     """Return session row or None."""
     return conn.execute(
-        "SELECT id, title, summary, source, summary_source, summary_retry_count, tags "
+        "SELECT id, title, summary, source, summary_source, summary_retry_count, tags, end_date "
         "FROM sessions WHERE id=?",
         (session_id,),
     ).fetchone()
@@ -339,7 +339,7 @@ def _update_session_with_llm_summary(conn: sqlite3.Connection,
             conn.execute(
                 "UPDATE memory_digests SET safety_invalidated=1 "
                 "WHERE project=? AND (surface IS NULL OR surface IS ?)",
-                (existing["project"], existing["surface"]),
+                (existing["project"] or "", existing["surface"]),
             )
         except sqlite3.OperationalError:
             pass
@@ -347,15 +347,15 @@ def _update_session_with_llm_summary(conn: sqlite3.Connection,
 
 
 def _mark_fallback(conn: sqlite3.Connection, session_id: str,
-                   fallback_reason: str, exhausted: bool = False) -> None:
+                   fallback_reason: str, exhausted: bool = False, attempted: bool = True) -> None:
     source = "permanently_heuristic" if exhausted else "heuristic"
     conn.execute(
         """UPDATE sessions SET
            summary_source=?,
-           summary_retry_count=summary_retry_count+1,
+           summary_retry_count=summary_retry_count+?,
            fallback_reason=?
            WHERE id=?""",
-        (source, fallback_reason, session_id),
+        (source, 1 if attempted else 0, fallback_reason, session_id),
     )
     conn.commit()
 
@@ -387,7 +387,8 @@ def summarize_session(session_id: str, transcript_path: str = None) -> bool:
     # Check API key (never log its value).
     api_key = _get_api_key()
     if not api_key and not backend.key_optional:
-        log.warning("%s not set -- skipping async summarization", backend.key_env)
+        log.warning("%s not set -- skipping async summarization",
+                    _backends.setting_name(backend.key_env))
         return False
 
     # Check Pro license.
@@ -454,7 +455,8 @@ def summarize_session(session_id: str, transcript_path: str = None) -> bool:
 
         # Claim daily cap slot.
         if not _claim_cap_slot(conn):
-            _mark_fallback(conn, session_id, "daily_cap_exceeded")
+            # No call was made, so this is not a failed attempt.
+            _mark_fallback(conn, session_id, "daily_cap_exceeded", attempted=False)
             log.info("Daily API cap reached -- session %s fallback heuristic", session_id)
             return False
 
@@ -499,6 +501,21 @@ def summarize_session(session_id: str, transcript_path: str = None) -> bool:
             _mark_fallback(conn, session_id, f"api_error:{safe_msg}")
             log.error("API call failed for session %s backend=%s: %s",
                       session_id, backend.id, safe_msg)
+            return False
+
+        latest = _fetch_session(conn, session_id)
+        if latest is not None and (latest["end_date"] != row["end_date"]
+                                   or latest["summary_source"] in SKIP_SUMMARIZE_SOURCES):
+            # Saved or summarized again while the provider was answering, so this
+            # answer may miss the newest messages. If no other summary landed,
+            # the next session end asks again.
+            conn.execute(
+                "UPDATE sessions SET summary_source='heuristic' "
+                "WHERE id=? AND summary_source='summary_pending'",
+                (session_id,),
+            )
+            conn.commit()
+            log.info("Session %s was saved again during the call -- summary not used", session_id)
             return False
 
         try:

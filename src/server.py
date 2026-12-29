@@ -275,7 +275,8 @@ def save_session(
         tags: Freeform tags for categorization
         skills_used: Skills that were invoked during this session
         project: Project name if part of a defined project
-        start_date: ISO 8601 start time (defaults to now)
+        start_date: ISO 8601 start time (defaults to now). Read as local time if it
+            has no timezone; a bare date means midnight.
         end_date: ISO 8601 end time
         session_id: Optional session ID to enable deduplication with the
             auto-save hook. If a session with this ID already exists (e.g.,
@@ -292,8 +293,7 @@ def save_session(
             or thought process behind decisions. Blank or None leaves the
             field empty. Capped at 15000 chars.
         summarize: If True and you have chosen a summarizer provider and model
-            (LORECONVO_SUMMARIZER_API_TYPE, LORECONVO_SUMMARIZER_MODEL and
-            LORECONVO_SUMMARIZER_API_KEY), send the summary to that provider for
+            (see INSTALL.md), send the summary to that provider for
             compression before saving. Opt-in only; defaults to False. Falls
             back to the raw summary on any API error or if nothing is chosen.
             See INSTALL.md Privacy Note.

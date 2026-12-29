@@ -585,7 +585,7 @@ def query_digest_for_injection(db_path: str, project: str, surface: str):
             placeholders = ",".join("?" for _ in source_ids)
             source_sql = (
                 "SELECT id FROM sessions "
-                f"WHERE id IN ({placeholders}) AND project=? "
+                f"WHERE id IN ({placeholders}) AND COALESCE(project, '')=? "
                 "AND (source IS NULL OR source NOT IN ('periodic', 'file_memory'))"
             )
             source_sql += session_visibility_clause()

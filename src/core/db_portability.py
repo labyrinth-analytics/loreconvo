@@ -542,7 +542,7 @@ class PortabilityMixin:
             log_path=log_path,
         )
         digest = None
-        if project:
+        if project is not None:
             raw = self.get_memory_digest(project, surface)
             if raw is None and surface is None:
                 # An omitted surface filters the log across all surfaces. If

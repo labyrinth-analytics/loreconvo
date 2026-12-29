@@ -15,6 +15,7 @@ import re
 
 SETTING_ENV = "CLAUDE_PLUGIN_OPTION_SUMMARIZER_API_KEY"
 _SIMPLE_KEY_ENV = "LORECONVO_SUMMARIZER_API_KEY"
+_BACKEND_ENV = "LORECONVO_SUMMARIZER_BACKEND"
 
 # Explicit allowlist: backend variable -> plugin option variable. Keys equal
 # the SIMPLE_ENV_* constants in summarizer_backends (a parity test iterates
@@ -42,6 +43,8 @@ def _clean(value):
 def summarizer_setting(env_name):
     """The plugin setting behind backend variable `env_name`. A name outside
     the allowlist raises ValueError (a mapping defect, never 'unset')."""
+    if env_name == _BACKEND_ENV:
+        return ""  # no plugin setting chooses a backend id; the shell must not
     option = _SETTING_ENV.get(env_name)
     if option is None:
         raise ValueError("no plugin setting maps to %s" % env_name)
@@ -52,9 +55,18 @@ def summarizer_key(env_name):
     """The key setting for LORECONVO_SUMMARIZER_API_KEY; '' for every other name.
 
     An unfilled setting can reach the process as the literal text
-    ${user_config.summarizer_api_key}; that counts as unset.
+    ${user_config.summarizer_api_key}; that counts as unset. Any other "${"
+    raises ValueError, so a half-filled value is never sent.
     """
     if env_name != _SIMPLE_KEY_ENV:
         return ""
-    value = os.environ.get(SETTING_ENV, "").strip()
-    return "" if value.startswith("${") else value
+    return _clean(os.environ.get(SETTING_ENV, ""))
+
+
+def setting_name(env_name):
+    """How to name the setting behind `env_name` to the user: the plugin
+    setting they can change, not a variable this build ignores."""
+    option = SETTING_ENV if env_name == _SIMPLE_KEY_ENV else _SETTING_ENV.get(env_name)
+    if option is None:
+        return env_name
+    return "the %s plugin setting" % option[len("CLAUDE_PLUGIN_OPTION_"):].lower()

@@ -1734,7 +1734,7 @@ def main():
     parser.add_argument("--artifacts", type=str, help="JSON list of artifacts")
     parser.add_argument("--open-questions", type=str, dest="open_questions", help="JSON list of open questions")
     parser.add_argument("--tags", type=str, help="JSON list of tags")
-    parser.add_argument("--start-date", type=str, dest="start_date", help="ISO 8601 start time")
+    parser.add_argument("--start-date", type=str, dest="start_date", help="ISO 8601 start time; local time if it has no timezone")
     parser.add_argument("--end-date", type=str, dest="end_date", help="ISO 8601 end time")
     parser.add_argument("--session-id", type=str, dest="session_id",
                         help="Claude Code's native session ID. When provided and a row "

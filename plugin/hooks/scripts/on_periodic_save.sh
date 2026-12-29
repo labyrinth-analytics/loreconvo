@@ -5,7 +5,10 @@
 
 # Fast exit when disabled -- avoids Python startup cost on every tool call
 INTERVAL="${LORECONVO_CAPTURE_INTERVAL:-0}"
-if [ "$INTERVAL" -le 0 ] 2>/dev/null; then
+case "$INTERVAL" in
+    *[!0-9]*) exit 0 ;;
+esac
+if [ "$INTERVAL" -le 0 ]; then
     exit 0
 fi
 

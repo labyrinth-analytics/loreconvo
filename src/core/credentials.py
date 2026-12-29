@@ -20,3 +20,8 @@ def summarizer_setting(env_name):
     """The non-secret summarizer setting (api_type, model, base_url) stored
     under env var `env_name`, or '' when unset (SH-109288)."""
     return os.environ.get(env_name, "")
+
+
+def setting_name(env_name):
+    """How to name the setting behind `env_name` to the user."""
+    return env_name

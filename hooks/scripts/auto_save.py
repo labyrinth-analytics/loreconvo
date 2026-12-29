@@ -8,6 +8,7 @@ Designed to run within the 3-5 second timeout window.
 
 import json
 import os
+import sqlite3
 import sys
 import uuid
 from datetime import datetime
@@ -22,7 +23,9 @@ from surface_utils import get_surface_from_hook_input
 
 try:
     _storage = resolve_storage_core(Path(__file__))
-    utc_now_iso = resolve_timeutil(Path(__file__)).utc_now_iso
+    _timeutil = resolve_timeutil(Path(__file__))
+    utc_now_iso = _timeutil.utc_now_iso
+    _parse_iso_utc = _timeutil.parse_iso_utc
     _verbatim = resolve_verbatim(Path(__file__))
 except BootstrapError as exc:
     # Write breadcrumb before exiting so the MCP server can surface it.
@@ -220,6 +223,9 @@ def parse_transcript(transcript_path):
         "open_questions": open_questions[:10],
         "tools_used": unique_tools,
         "message_count": len(user_messages) + len(assistant_messages),
+        "last_message_at": max((m["timestamp"] for m in messages if isinstance(m, dict)
+                                and m.get("type") in ("user", "assistant")
+                                and isinstance(m.get("timestamp"), str)), default=None),
     }
 
 
@@ -230,6 +236,24 @@ def ensure_tables(conn):
     test compatibility during the consolidation transition.
     """
     ensure_schema(conn)
+
+
+def _llm_summary_is_current(conn, session_id, last_message_at):
+    """True when the row holds an LLM summary and nothing was said since it was saved.
+
+    A repeated hook, or a session resumed and closed, would otherwise pay for
+    the same summary again. The basic text cannot tell: it covers only the first
+    few exchanges. Without a readable message time the session counts as changed.
+    """
+    try:
+        row = conn.execute(
+            "SELECT end_date FROM sessions WHERE id = ? "
+            "AND summary_source IN ('claude_async', 'claude_api')",
+            (session_id,),
+        ).fetchone()
+        return row is not None and _parse_iso_utc(last_message_at) <= _parse_iso_utc(row[0])
+    except (sqlite3.OperationalError, AttributeError, TypeError, ValueError):
+        return False  # older database, or a time that cannot be compared
 
 
 def save_to_db(db_path, session_id, parsed, project=None, surface=None, source="session"):
@@ -276,6 +300,11 @@ def save_to_db(db_path, session_id, parsed, project=None, surface=None, source="
                     f"{session_uuid} has an explicit save; nothing overwritten\n"
                 )
                 return True
+            if _llm_summary_is_current(conn, session_uuid, parsed.get("last_message_at")):
+                if source != "periodic":
+                    conn.execute("UPDATE sessions SET source = ? WHERE id = ?", (source, session_uuid))
+                    conn.commit()
+                return True
             # Already saved -- update instead of duplicate.
             conn.execute(
                 """UPDATE sessions SET
@@ -284,7 +313,9 @@ def save_to_db(db_path, session_id, parsed, project=None, surface=None, source="
                        ELSE previous_summary
                    END,
                    summary = ?, decisions = ?, artifacts = ?,
-                   open_questions = ?, tags = ?, end_date = ?, project = ?, source = ?
+                   open_questions = ?, tags = ?, end_date = ?, project = ?,
+                   -- a snapshot must not hide a session a Stop or SessionEnd save made visible
+                   source = CASE WHEN ? = 'periodic' THEN source ELSE ? END
                    WHERE id = ?""",
                 (
                     parsed["summary"],
@@ -296,18 +327,28 @@ def save_to_db(db_path, session_id, parsed, project=None, surface=None, source="
                     now,
                     project,
                     source,
+                    source,
                     session_uuid,
                 ),
             )
+            if row[4] != parsed["summary"]:
+                try:
+                    # The LLM text was just replaced: let the summarizer redo it.
+                    conn.execute(
+                        "UPDATE sessions SET summary_source='heuristic', summary_retry_count=0, "
+                        "fallback_reason=NULL WHERE id=? AND summary_source IN ('claude_async', 'claude_api')",
+                        (session_uuid,),
+                    )
+                except sqlite3.OperationalError:
+                    pass  # older database without these columns
             if row[4] != parsed["summary"] or row[2] != project:
                 try:
                     for digest_project in (row[2], project):
-                        if digest_project is not None:
-                            conn.execute(
-                                "UPDATE memory_digests SET safety_invalidated=1 "
-                                "WHERE project=? AND (surface IS NULL OR surface IS ?)",
-                                (digest_project, row[3]),
-                            )
+                        conn.execute(
+                            "UPDATE memory_digests SET safety_invalidated=1 "
+                            "WHERE project=? AND (surface IS NULL OR surface IS ?)",
+                            (digest_project or "", row[3]),
+                        )
                 except Exception:
                     pass
         else:
@@ -418,12 +459,12 @@ def main():
         if saved:
             sys.stderr.write(f"LoreConvo: Auto-saved session '{parsed['title']}'\n")
             capture_verbatim(db_path, session_id, transcript_path)
-            if _is_valid_transcript_path(transcript_path):
-                _dispatch_async_summarizer(session_id, transcript_path)
-            # Dispatch proactive consolidation trigger (SH-12693 r5)
+            summarize_id = session_id if _is_valid_transcript_path(transcript_path) else None
+            # Proactive consolidation trigger (SH-12693 r5)
             signal_count = len(parsed.get("decisions", [])) + len(parsed.get("open_questions", []))
             message_count = parsed.get("message_count", 0)
-            _dispatch_proactive_consolidation(project, surface, signal_count, message_count)
+            _start_background_programs(summarize_id, transcript_path, project, surface,
+                                       signal_count, message_count)
 
     except json.JSONDecodeError:
         sys.exit(0)
@@ -481,6 +522,23 @@ def summarizer_configured():
     return _gate()
 
 
+def _program_dirs():
+    """Where the background programs live, relative to this hook, per layout."""
+    root = Path(os.path.abspath(__file__)).parents[2]
+    return [root / "src",        # full repo install
+            root / "loreconvo",  # generated plugin/ folder
+            root]                # hooks packaged inside the installed package
+
+
+def find_background_program(name):
+    """Path of a background program, or None after saying so on stderr (hook.log)."""
+    for folder in _program_dirs():
+        if os.path.exists(folder / name):
+            return str(folder / name)
+    sys.stderr.write(f"LoreConvo: {name} not found next to the hooks; background work skipped\n")
+    return None
+
+
 def _dispatch_async_summarizer(session_id, transcript_path):
     """Fire-and-forget background subprocess to upgrade session to LLM summary.
 
@@ -492,11 +550,8 @@ def _dispatch_async_summarizer(session_id, transcript_path):
     if not summarizer_configured():
         return
     try:
-        # Locate session_summarizer.py relative to this hook's src directory.
-        hook_dir = os.path.dirname(os.path.abspath(__file__))
-        src_dir = os.path.join(hook_dir, "..", "..", "src")
-        summarizer = os.path.join(src_dir, "session_summarizer.py")
-        if not os.path.exists(summarizer):
+        summarizer = find_background_program("session_summarizer.py")
+        if summarizer is None:
             return
         args = [sys.executable, summarizer, session_id]
         if transcript_path:
@@ -513,27 +568,54 @@ def _dispatch_async_summarizer(session_id, transcript_path):
         sys.stderr.write(f"LoreConvo: async summarizer dispatch failed (non-fatal): {exc}\n")
 
 
-def _dispatch_proactive_consolidation(project, surface, signal_count, message_count):
+def _start_background_programs(summarize_id, transcript_path, project, surface,
+                               signal_count, message_count):
+    """Start the summary and the consolidation of a saved session.
+
+    The summary rewrites the session, which retires the digests built from it.
+    So when both are due the consolidation runner does the summary first
+    (SH-109618). summarize_id is None when there is no transcript to summarize.
+    """
+    summarize = None
+    if summarize_id and summarizer_configured():
+        summarize = (summarize_id, transcript_path)
+    if _dispatch_proactive_consolidation(project, surface, signal_count, message_count,
+                                         summarize=summarize):
+        return
+    if summarize:
+        _dispatch_async_summarizer(summarize_id, transcript_path)
+
+
+def _dispatch_proactive_consolidation(project, surface, signal_count, message_count,
+                                      summarize=None):
     """Fire-and-forget proactive consolidation trigger (SH-12693 r5).
 
     Spawns the proactive_consolidate.py runner if LORECONVO_PROACTIVE_MIN_SIGNALS is set.
     The hook returns immediately; consolidation happens asynchronously.
+    summarize: (session_id, transcript_path) the runner must summarize first.
+    Returns True when the runner was started.
     """
     import subprocess
     if not os.environ.get("LORECONVO_PROACTIVE_MIN_SIGNALS"):
-        return  # default off; no import, no work, no cost
+        return False  # default off; no import, no work, no cost
+    if signal_count < 1:
+        return False  # nothing to consolidate
     try:
-        hook_dir = os.path.dirname(os.path.abspath(__file__))
-        runner = os.path.join(hook_dir, "..", "..", "src", "proactive_consolidate.py")
-        if not os.path.exists(runner):
-            return  # half-shipped release -> inert, not a crash
+        runner = find_background_program("proactive_consolidate.py")
+        if runner is None:
+            return False  # half-shipped release -> inert, not a crash
         args = [
             sys.executable, runner,
             "--signals", str(signal_count),
             "--messages", str(message_count),
-            "--project", project or "",
-            "--surface", surface
+            # "=" form: a folder name may start with "-"
+            f"--project={project or ''}",
+            f"--surface={surface}",
         ]
+        if summarize:
+            args.append(f"--summarize-session={summarize[0]}")
+            if summarize[1]:
+                args.append(f"--summarize-transcript={summarize[1]}")
         # Pass current env so LORECONVO_* vars are inherited
         def _log_path():
             return str(os.path.join(os.path.expanduser("~"), ".loreconvo", "consolidate.log"))
@@ -545,8 +627,10 @@ def _dispatch_proactive_consolidation(project, surface, signal_count, message_co
             stderr=open(_log_path(), "a"),  # stderr to log file, not DEVNULL
             start_new_session=True,
         )
+        return True
     except Exception as exc:
         sys.stderr.write(f"LoreConvo: proactive consolidation dispatch failed (non-fatal): {exc}\n")
+        return False
 
 
 if __name__ == "__main__":

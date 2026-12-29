@@ -18,16 +18,11 @@ Logging:
 """
 
 import sys
-import os
 import argparse
 import logging
 import logging.handlers
+import subprocess
 from pathlib import Path
-
-from src.core.storage_core import _open_conn
-from src.core.consolidation import check_proactive_consolidation, ProactiveTrigger, HeuristicConsolidator
-from src.core.database import Config
-
 
 _LOG_PATH = Path.home() / ".loreconvo" / "consolidate.log"
 
@@ -51,14 +46,6 @@ def _setup_logging():
     return logger
 
 
-def _get_db_path():
-    """Get database path from environment or default."""
-    db_path = os.environ.get("LORECONVO_DB")
-    if not db_path:
-        db_path = str(Path.home() / ".loreconvo" / "sessions.db")
-    return db_path
-
-
 def _parse_arguments():
     """Parse and validate command-line arguments."""
     parser = argparse.ArgumentParser(add_help=False)
@@ -66,16 +53,31 @@ def _parse_arguments():
     parser.add_argument("--messages", type=int, required=True)
     parser.add_argument("--project", type=str, required=True)
     parser.add_argument("--surface", type=str, required=True)
+    parser.add_argument("--summarize-session", default=None)
+    parser.add_argument("--summarize-transcript", default=None)
 
     args, _ = parser.parse_known_args()
 
-    # Validate ranges
+    return args
+
+
+def _summarize_first(args):
+    """Run the session summary to completion. It rewrites the session, which
+    retires digests, so it has to finish before the digest is written."""
+    if not args.summarize_session:
+        return
+    command = [sys.executable, str(Path(__file__).with_name("session_summarizer.py")),
+               args.summarize_session]
+    if args.summarize_transcript:
+        command.append(args.summarize_transcript)
+    subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _check_ranges(args):
     if not (1 <= args.signals <= 10000):
         raise ValueError(f"--signals out of range [1, 10000]: {args.signals}")
     if not (1 <= args.messages <= 100000):
         raise ValueError(f"--messages out of range [1, 100000]: {args.messages}")
-
-    return args
 
 
 def main():
@@ -84,14 +86,27 @@ def main():
 
     try:
         args = _parse_arguments()
-        db_path = _get_db_path()
+        _summarize_first(args)
+        _check_ranges(args)
 
-        with _open_conn(db_path) as conn:
-            # Get pro tier status
-            config = Config(conn)
-            is_pro = config.is_pro
+        # Imported only now, so a broken install cannot cost the summary above.
+        # Started by path from the SessionEnd hook, so this file's own folder is
+        # on sys.path: src/ in the repo, loreconvo/ in the plugin (SH-109618).
+        from core.config import Config
+        from core.consolidation import (
+            HeuristicConsolidator, ProactiveTrigger, check_proactive_consolidation,
+        )
+        from core.database import SessionDatabase
 
-            # Evaluate gates
+        gate_logger = logging.getLogger(check_proactive_consolidation.__module__)
+        gate_logger.setLevel(logging.INFO)
+        for handler in logger.handlers:
+            gate_logger.addHandler(handler)  # why a session was skipped
+
+        config = Config()  # reads LORECONVO_DB
+        is_pro = config.is_pro
+        db = SessionDatabase(config=config)
+        try:
             trigger = check_proactive_consolidation(
                 project=args.project,
                 surface=args.surface,
@@ -99,7 +114,7 @@ def main():
                 is_pro=is_pro,
                 message_count=args.messages,
                 signal_count=args.signals,
-                db=conn
+                db=db.conn,
             )
 
             # If gates passed, perform consolidation
@@ -107,14 +122,18 @@ def main():
                 logger.info(f"Proactive consolidation triggered: {trigger.project}/{trigger.surface} "
                            f"({trigger.signal_count} signals, {trigger.message_count} messages)")
 
-                consolidator = HeuristicConsolidator(conn)
-                consolidator.consolidate(
-                    mode="heuristic",
-                    trigger="proactive_signal_threshold",
+                result = HeuristicConsolidator(lore_dir=str(Path(config.db_path).parent)).consolidate(
+                    project=trigger.project,
+                    surface=trigger.surface,
+                    db=db,
                     max_sessions=25,
-                    is_pro=is_pro
+                    mode="heuristic",
+                    is_pro=is_pro,
+                    trigger="proactive_signal_threshold",
                 )
-                logger.info("Proactive consolidation completed")
+                logger.info(f"Proactive consolidation finished: {result.get('status')}")
+        finally:
+            db.close()
 
     except Exception as e:
         logger.exception(f"Proactive consolidation runner error: {e}")

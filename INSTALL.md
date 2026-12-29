@@ -587,6 +587,14 @@ If you see that line, the hook is saving your session before compaction.
 
 ---
 
+### Periodic Snapshots (Opt-In)
+
+Set `LORECONVO_CAPTURE_INTERVAL` to a number of tool calls (for example `25`) in the environment Claude Code
+starts from, and the plugin saves a snapshot of the running session every that many calls. Leave it unset to
+keep snapshots off. The final save at session end replaces the snapshot. While it is on, a short Python
+process runs on every tool call to count them. If you chose a summarizer provider, each snapshot also retries
+up to three finished sessions that still have no LLM summary, under your key and the daily cap.
+
 ### Post-Turn Capture (Opt-In, Pro)
 
 Post-turn capture takes a lightweight snapshot after every N tool calls during a session. Unlike the SessionEnd hook (which saves once at the end), post-turn capture builds an incremental record of how your session evolved -- useful for long-running or complex sessions where mid-session state matters.
@@ -659,8 +667,10 @@ four plugin settings instead: *Summarizer provider* (`summarizer_api_type`), *Su
 (`summarizer_model`), *Summarizer base URL* (`summarizer_base_url`, `openai-compatible` only; your key is sent
 to this address, so use only a provider you trust) and *Summarizer API key* (`summarizer_api_key`, stored as
 a secret). The key setting is used only for the provider you name, never for the legacy Anthropic variable.
-**Upgrading:** if you previously set only the API key, summaries stop until you choose a provider and model;
-`python -m loreconvo.core.summarizer_backends --check` prints `summarizer_api_key: SET but provider not chosen`.
+**Upgrading:** if you previously set only the API key, summaries stop until you choose a provider and model.
+**Checking the plugin:** plugin settings are not visible in your terminal, so the `--check` command above does
+not cover them. After your next session ends, open `~/.loreconvo/summarizer.log`: it names a missing or wrong
+provider, model or base URL. If nothing new was written there, the API key setting is probably empty.
 
 **Deprecation notice:** setting only `LORECONVO_ANTHROPIC_API_KEY` still summarizes with `anthropic` /
 `claude-haiku-4-5-20251001` for now, but that implicit default is deprecated. Every summarizer run logs

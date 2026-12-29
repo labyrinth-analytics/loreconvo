@@ -4,6 +4,26 @@
 
 ### Fixed
 
+- SH-109618: background session summaries now start from the generated `plugin/`
+  folder. The hooks looked for `session_summarizer.py` and
+  `proactive_consolidate.py` only in `src/`, which that folder does not have, and
+  skipped them without a word. A missing program now writes a line to `hook.log`.
+  Installs from the full repo already started summaries.
+- SH-109618: opt-in proactive consolidation (`LORECONVO_PROACTIVE_MIN_SIGNALS`,
+  Pro, off by default) works. Its runner crashed on start in every install.
+  When background summaries are also on, the summary now finishes first, because
+  it retires any digest built from the old text.
+- SH-109618: sessions saved without a project can be consolidated. They share one
+  digest, stored under an empty project name.
+- SH-109618: the Claude plugin now registers the periodic snapshot hook. It stays
+  off until you set `LORECONVO_CAPTURE_INTERVAL` to a number of tool calls.
+- SH-109618: saving a resumed session again asks for a new LLM summary. Before, the
+  basic text replaced the LLM one and stayed. An unchanged session is not
+  summarized again, and reaching the daily cap no longer uses up a retry.
+- SH-109303: the Claude plugin refuses a half-filled key setting and ignores
+  `LORECONVO_SUMMARIZER_BACKEND` from the shell.
+- SH-109618: summarizer messages in the Claude plugin name the plugin setting to
+  change instead of an environment variable the plugin ignores.
 - SH-109616: a session saved with a start date that has no timezone
   (`2026-12-28`) now has its decisions tracked; the date is read as local time. Before,
   the save succeeded but its decisions never reached `memory_items`, the status
@@ -76,8 +96,8 @@
   `summarizer_api_key`, feeding the explicit provider+model summarizer config.
   The key setting now feeds only `LORECONVO_SUMMARIZER_API_KEY`, never the
   legacy Anthropic variable. UPGRADE NOTE: plugin users who set only the API
-  key get no summaries until they choose a provider and model (`--check` and
-  `summarizer.log` name the fix). See INSTALL.md.
+  key get no summaries until they choose a provider and model
+  (`summarizer.log` names the fix). See INSTALL.md.
 
 ## v0.13.1 (2026-12-21)
 

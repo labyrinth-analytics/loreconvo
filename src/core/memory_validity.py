@@ -76,9 +76,10 @@ def parse_session_start(value) -> datetime:
 
     save_session accepts any ISO 8601 start_date, including a bare date, so a
     strict parse here would drop that session's decisions from tracking
-    (SH-109616). The machine's CURRENT offset is used, exactly as
-    SessionDatabase._migrate_normalize_start_date_utc does when it rewrites the
-    same row on the next open, so a session does not move when that runs.
+    (SH-109616). The machine's CURRENT offset is used, as
+    SessionDatabase._migrate_normalize_start_date_utc does when it rewrites a
+    date with a time on the next open, so that session does not move. A bare
+    date stays as stored and is read as midnight in the offset of the moment.
     Dates typed for validity windows stay strict: see parse_utc.
     """
     if not isinstance(value, str) or not value.strip():

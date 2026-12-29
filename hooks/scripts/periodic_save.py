@@ -16,7 +16,7 @@ import json
 import os
 import sys
 import tempfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -24,7 +24,7 @@ sys.path.insert(0, str(_SCRIPT_DIR))
 # auto_save resolves utc_now_iso through _bootstrap; reuse it rather than
 # bootstrapping a second copy (this module already reuses its helpers).
 from auto_save import (
-    capture_verbatim, get_db_path, parse_transcript, save_to_db, summarizer_configured,
+    capture_verbatim, find_background_program, get_db_path, parse_transcript, save_to_db, summarizer_configured,
     utc_now_iso,
 )
 
@@ -105,7 +105,11 @@ def main():
         if session_state["count"] < interval:
             sys.exit(0)
 
-        # Interval reached -- take a snapshot
+        # Interval reached -- take a snapshot. Reset the counter first: a hook
+        # stopped at its timeout must not try again on every tool call.
+        session_state["count"] = 0
+        session_state["last_save_at"] = now
+        _save_state(state)
         parsed = parse_transcript(transcript_path)
         if not parsed or parsed["message_count"] < 2:
             sys.exit(0)
@@ -117,20 +121,14 @@ def main():
 
         if saved:
             sys.stderr.write(
-                f"LoreConvo: Periodic snapshot at tool call {session_state['count']}"
+                f"LoreConvo: Periodic snapshot after {interval} tool calls"
                 f" -- '{parsed['title']}'\n"
             )
-
-        # Reset counter after snapshot
-        session_state["count"] = 0
-        session_state["last_save_at"] = now
-        state[session_id] = session_state
-        _save_state(state)
 
         # Re-queue sweep: retry pending/heuristic sessions from prior saves.
         # SH-107043: gate on the configured backend, not a fixed key env.
         if summarizer_configured():
-            _requeue_pending_summaries(db_path)
+            _requeue_pending_summaries(db_path, session_id)
 
     except json.JSONDecodeError:
         sys.exit(0)
@@ -139,12 +137,15 @@ def main():
         sys.exit(0)
 
 
-def _requeue_pending_summaries(db_path):
+def _requeue_pending_summaries(db_path, current_session_id=None):
     """Dispatch async summarizer for sessions stuck in summary_pending or heuristic state.
 
     Only processes sessions with summary_retry_count < MAX_SUMMARY_RETRIES.
     Explicitly excludes 'pre_migration_unknown' (pre-v0.7.0 quality indeterminate;
     user can upgrade explicitly via save_session(summarize=True)).
+    Skips sessions that may still be running: this one, and any whose last save
+    was a recent Stop. Their text still changes, so each sweep would pay again;
+    SessionEnd summarizes them once.
     Fire-and-forget -- periodic_save returns immediately.
     """
     import subprocess
@@ -156,6 +157,7 @@ def _requeue_pending_summaries(db_path):
         return
 
     _open_conn = _storage._open_conn
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=STATE_TTL_HOURS)).isoformat()
     MAX_REQUEUE = 3  # max sessions to requeue per periodic sweep
     try:
         conn = _open_conn(db_path, busy_timeout_ms=2000)
@@ -164,9 +166,11 @@ def _requeue_pending_summaries(db_path):
                WHERE summary_source IN ('summary_pending', 'heuristic')
                AND (summary_retry_count IS NULL OR summary_retry_count < 5)
                AND source != 'periodic'
+               AND id IS NOT ?
+               AND NOT (source = 'stop' AND end_date > ?)
                ORDER BY end_date DESC
                LIMIT ?""",
-            (MAX_REQUEUE,),
+            (current_session_id, cutoff, MAX_REQUEUE),
         ).fetchall()
         conn.close()
     except Exception:
@@ -175,16 +179,14 @@ def _requeue_pending_summaries(db_path):
     if not rows:
         return
 
-    hook_dir = Path(__file__).resolve().parent
-    src_dir = hook_dir / ".." / ".." / "src"
-    summarizer = (src_dir / "session_summarizer.py").resolve()
-    if not summarizer.exists():
+    summarizer = find_background_program("session_summarizer.py")
+    if summarizer is None:
         return
 
     for (sid,) in rows:
         try:
             subprocess.Popen(
-                [sys.executable, str(summarizer), sid],
+                [sys.executable, summarizer, sid],
                 env=os.environ.copy(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

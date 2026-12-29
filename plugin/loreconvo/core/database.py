@@ -4956,7 +4956,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         placeholders = ",".join("?" for _ in source_ids)
         sql = (
             "SELECT id FROM sessions "
-            f"WHERE id IN ({placeholders}) AND project=? "
+            f"WHERE id IN ({placeholders}) AND COALESCE(project, '')=? "
             "AND (source IS NULL OR source NOT IN ('periodic', 'file_memory'))"
         )
         sql += session_visibility_clause()
@@ -4971,7 +4971,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         """Return the current digest for (project, surface) as a dict, or None."""
         row = self.conn.execute(
             "SELECT * FROM memory_digests WHERE project=? AND surface IS ?",
-            (project, surface)
+            (project or "", surface)
         ).fetchone()
         if not row:
             return None
@@ -4981,19 +4981,17 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
     def _invalidate_memory_digests_for_session_scope(
         self, project: Optional[str], surface: Optional[str]
     ) -> None:
-        if project is None:
-            return
         self.conn.execute(
             "UPDATE memory_digests SET safety_invalidated=1 "
             "WHERE project=? AND (surface IS NULL OR surface IS ?)",
-            (project, surface),
+            (project or "", surface),
         )
 
     def update_digest_disabled(self, project: str, surface: Optional[str], disabled: bool) -> None:
         """Set the disabled flag on a digest to suppress auto-load injection."""
         self.conn.execute(
             "UPDATE memory_digests SET disabled=? WHERE project=? AND surface IS ?",
-            (1 if disabled else 0, project, surface)
+            (1 if disabled else 0, project or "", surface)
         )
         self.conn.commit()
 
@@ -5054,12 +5052,12 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         Excludes periodic/file_memory sources. When exclude_no_llm=True, also
         excludes sessions tagged 'no-llm'.
         """
-        params: list = [project]
+        params: list = [project or ""]
         sql = (
             "SELECT id, title, summary, decisions, open_questions, tags, "
             "start_date, created_at, staleness_hint, expires_at, source "
             "FROM sessions "
-            "WHERE project=? "
+            "WHERE COALESCE(project, '')=? "
             "AND (source IS NULL OR source NOT IN ('periodic', 'file_memory'))"
         )
         sql += session_visibility_clause()
@@ -5143,7 +5141,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                 if not line:
                     continue
                 entry = json.loads(line)
-                if project and entry.get("project") != project:
+                if project is not None and entry.get("project") != project:
                     continue
                 if surface and entry.get("surface") != surface:
                     continue

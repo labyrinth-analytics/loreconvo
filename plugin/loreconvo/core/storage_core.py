@@ -669,12 +669,11 @@ def upsert_session(conn: sqlite3.Connection, session_id: str, title: str,
                 (existing["project"], existing["surface"]),
                 (project, surface),
             ):
-                if digest_project is not None:
-                    conn.execute(
-                        "UPDATE memory_digests SET safety_invalidated=1 "
-                        "WHERE project=? AND (surface IS NULL OR surface IS ?)",
-                        (digest_project, digest_surface),
-                    )
+                conn.execute(
+                    "UPDATE memory_digests SET safety_invalidated=1 "
+                    "WHERE project=? AND (surface IS NULL OR surface IS ?)",
+                    (digest_project or "", digest_surface),
+                )
         except sqlite3.OperationalError:
             pass
 

@@ -42,7 +42,7 @@ import urllib.request
 from pathlib import Path
 
 from .config import SUMMARIZER_API_KEY_ENV
-from .credentials import summarizer_key, summarizer_setting
+from .credentials import setting_name, summarizer_key, summarizer_setting
 
 PROTOCOL_ANTHROPIC = "anthropic-messages"
 PROTOCOL_OPENAI = "openai-chat"
@@ -371,10 +371,15 @@ def _load_summarizer_section(config_path):
     return section
 
 
+def _backend_choice():
+    """The backend id named in the environment; the plugin build has none."""
+    return summarizer_setting(BACKEND_ENV).strip()
+
+
 def resolve_backend_id(section):
     """Selection precedence: env LORECONVO_SUMMARIZER_BACKEND > config
     summarizer.backend > anthropic-haiku."""
-    env_value = os.environ.get(BACKEND_ENV, "").strip()
+    env_value = _backend_choice()
     if env_value:
         return env_value
     configured = section.get("backend")
@@ -408,18 +413,21 @@ def _simple_backend(section):
     api_type = _simple_value(section, SIMPLE_ENV_API_TYPE, "api_type")
     model = _simple_value(section, SIMPLE_ENV_MODEL, "model")
     base_url = _simple_value(section, SIMPLE_ENV_BASE_URL, "base_url")
-    has_key = bool(summarizer_key(SIMPLE_ENV_API_KEY).strip())
+    try:
+        has_key = bool(summarizer_key(SIMPLE_ENV_API_KEY).strip())
+    except ValueError:
+        raise BackendConfigError("summarizer API key setting is malformed") from None
     if not (api_type or model or base_url or has_key):
         return None
-    backend_set = (os.environ.get(BACKEND_ENV, "").strip()
+    backend_set = (_backend_choice()
                    or section.get("backend") is not None)
     if backend_set:
         raise BackendConfigError("conflicting summarizer settings")
     if not api_type:
         raise BackendConfigError("summarizer api_type not chosen (set "
-                                 f"{SIMPLE_ENV_API_TYPE})")
+                                 f"{setting_name(SIMPLE_ENV_API_TYPE)})")
     if not model:
-        raise BackendConfigError(f"summarizer model not chosen (set {SIMPLE_ENV_MODEL})")
+        raise BackendConfigError(f"summarizer model not chosen (set {setting_name(SIMPLE_ENV_MODEL)})")
     preset = _SIMPLE_PRESETS.get(api_type)
     if preset is None:
         raise BackendConfigError("api_type must be one of: "
@@ -445,7 +453,7 @@ def resolve_active_backend(config_path=None):
     simple = _simple_backend(section)
     if simple is not None:
         return simple, SOURCE_SIMPLE
-    explicit = bool(os.environ.get(BACKEND_ENV, "").strip()) or section.get("backend") is not None
+    explicit = bool(_backend_choice()) or section.get("backend") is not None
     if not explicit:
         if not summarizer_key(LEGACY_KEY_ENV):
             return BUILTIN_BACKENDS[DEFAULT_BACKEND_ID], SOURCE_UNCONFIGURED
@@ -743,13 +751,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     print(f"loreconvo version: {_installed_version()}")
-    print(f"{BACKEND_ENV}: {'SET' if os.environ.get(BACKEND_ENV, '').strip() else 'unset'}")
+    print(f"{BACKEND_ENV}: {'SET' if _backend_choice() else 'unset'}")
     try:
         backend, source = resolve_active_backend(args.config)
     except BackendConfigError as exc:
         print(f"backend: INVALID -- {exc}")
-        if (summarizer_key(SIMPLE_ENV_API_KEY).strip()
-                and "api_type not chosen" in str(exc)):
+        if ("api_type not chosen" in str(exc)
+                and summarizer_key(SIMPLE_ENV_API_KEY).strip()):
             print("summarizer_api_key: SET but provider not chosen")
         print("summarization will be skipped (fail closed); no request was made")
         return 1
