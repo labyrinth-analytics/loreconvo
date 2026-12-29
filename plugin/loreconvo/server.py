@@ -35,7 +35,7 @@ from core import verbatim
 from core.verbatim import EXTERNAL_SURFACES, MAX_EXTERNAL_ID_CHARS
 from core.database import (
     SessionDatabase, SessionLimitReachedError, _AGENT_CONTEXT_ERROR_MESSAGES,
-    normalize_project_name,
+    project_key,
 )
 from core.loredocs_bridge import (
     discover_loredocs_db,
@@ -923,6 +923,7 @@ def inject_agent_context(
     """
     try:
         SessionDatabase._validate_agent_context_agent_name(agent_name)
+        project = project_key(project) if isinstance(project, str) else project
         SessionDatabase._validate_agent_context_project(project)
     except ValueError as exc:
         code = str(exc)
@@ -1004,12 +1005,12 @@ def inject_agent_context(
         if semantic:
             raw_results, timed_out, searched = _fan_out_topics_semantic(
                 resolved_topics, resolved_max_results, global_timeout_s,
-                project=normalize_project_name(project),
+                project=project,
             )
         else:
             raw_results, timed_out, searched = _fan_out_topics_fts5(
                 resolved_topics, resolved_max_results, global_timeout_s,
-                project=normalize_project_name(project),
+                project=project,
             )
     except Exception:
         logger.warning("inject_agent_context: fan-out failed", exc_info=True)

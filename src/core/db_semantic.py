@@ -227,7 +227,7 @@ class SemanticMixin:
             params.append(before)
         if project:
             sql += " AND project = ?"
-            params.append(_db().normalize_project_name(project))
+            params.append(_db().project_key(project))
         rows = self.conn.execute(sql, params).fetchall()
 
         # Preserve relevance order from session_ids

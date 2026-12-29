@@ -26,7 +26,7 @@ from collections import Counter
 from typing import Callable, Optional
 
 from .storage_core import (
-    normalize_project_name,
+    project_key,
     readonly_uri,
     sanitize_fts_query,
     session_visibility_clause,
@@ -198,11 +198,11 @@ def run_retrieval_health(
         db_path = str(config.db_path)
         if not os.path.exists(db_path):
             return _unavailable(REASON_STORE_UNAVAILABLE, seed, sample)
-        norm_project = normalize_project_name(project) if project else None
+        norm_project = project_key(project) if project else None
         index = _index_section(db_path)
         if index["status"] != "ok":
             return _unavailable(REASON_STORE_UNAVAILABLE, seed, sample)
-        if norm_project:
+        if norm_project is not None:
             conn = _open_ro_conn(db_path)
             try:
                 known = conn.execute(

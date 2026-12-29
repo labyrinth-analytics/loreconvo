@@ -625,7 +625,7 @@ def upsert_session(conn: sqlite3.Connection, session_id: str, title: str,
     decisions = redact_json_text(decisions)
     artifacts = redact_json_text(artifacts)
     open_questions = redact_json_text(open_questions)
-    project = normalize_project_name(project)
+    project = project_key(project) or None
     existing = conn.execute(
         "SELECT summary, project, surface, source, external_tool_session "
         "FROM sessions WHERE id=?",
@@ -921,7 +921,7 @@ def remediate_permissions(data_dir: str) -> None:
     run concurrently with anything including an active writer.
     """
     data_path = Path(data_dir)
-    if data_path.name not in (".loreconvo", "loreconvo"):
+    if data_path.name != ".loreconvo":
         return
     files_to_check = [data_path]
     files_to_check += [p for pattern in ("*.log", "*.log.*")
@@ -966,8 +966,8 @@ PROJECT_ALIASES: dict[str, str] = {
 def normalize_project_name(project: str | None) -> str | None:
     """Normalize a project name to its canonical form.
 
-    Steps: strip -> lowercase -> resolve alias -> collapse runs of
-    underscores -> strip leading/trailing underscores.
+    Steps: strip -> lowercase -> collapse runs of underscores -> strip
+    leading/trailing underscores -> resolve alias.
 
     Returns None for a None or empty-string input (the (none) bucket),
     since an empty string is semantically the same as None for project
@@ -978,29 +978,28 @@ def normalize_project_name(project: str | None) -> str | None:
     stripped = project.strip()
     if not stripped:
         return None
-    lowered = stripped.lower()
-    # Resolve known aliases before underscore normalization so the
-    # canonical form is always the one stored.
-    canonical = PROJECT_ALIASES.get(lowered, lowered)
     # Collapse runs of underscores and strip leading/trailing
-    collapsed = re.sub(r'_+', '_', canonical).strip('_')
-    return collapsed if collapsed else None
+    collapsed = re.sub(r'_+', '_', stripped.lower()).strip('_')
+    # Resolve aliases last, so every spelling of an alias reaches the
+    # canonical form in one step.
+    return PROJECT_ALIASES.get(collapsed, collapsed) or None
 
 
 def project_key(project: str | None) -> str | None:
     """The stored form of a project given as a filter or a column value.
 
-    None stays None (no filter). A blank name becomes "", which matches only
-    rows without a project: it must never turn a filter off.
+    None stays None (no filter). A name with nothing left to normalize
+    ("___") stays as it is, and a blank one becomes "": neither may turn a
+    filter off.
     """
     if project is None:
         return None
-    return normalize_project_name(project) or ""
+    return normalize_project_name(project) or project.strip()
 
 
 def project_from_cwd(cwd: str | None) -> str | None:
     """The project of a working folder, as sessions are stored."""
-    return normalize_project_name(os.path.basename(cwd.rstrip("/"))) if cwd else None
+    return project_key(os.path.basename(cwd.rstrip("/"))) or None if cwd else None
 
 
 def purge_verbatim(conn: sqlite3.Connection, scope_type: str, scope_value=None) -> int:

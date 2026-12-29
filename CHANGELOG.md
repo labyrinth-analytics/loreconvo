@@ -9,8 +9,9 @@
   one, so session start loaded nothing. `project_key()` and `project_from_cwd()` in
   `storage_core.py` are now the only two rules, used by every hook save (`upsert_session`),
   session start, digests, consolidation, memory items, dream proposals, projects, exports,
-  imports and the graph. Opening the store renames older rows in `projects`,
-  `memory_items` and `dream_proposals`; a row that would collide keeps its old name.
+  imports, the graph and agent context. Opening the store renames older rows in
+  `projects`, `memory_items`, `dream_proposals` and `agent_context_configs`; two spellings
+  of one project are merged and nothing is dropped.
 - SH-109648: opt-in consolidation found no sessions for a project folder with
   capital letters, because the store keeps project names in lower case. The runner now
   uses the stored form.

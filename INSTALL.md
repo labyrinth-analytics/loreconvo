@@ -1032,8 +1032,8 @@ Patterns that are redacted automatically:
 The redaction covers the text you and your agents write: sessions, memory items,
 imports, project descriptions and instructions, persona notes, anti-pattern reasons,
 and agent context topics. Short labels that LoreConvo matches exactly are stored as
-given: tags, skill names, project names, persona names, and agent names. Do not put a
-secret in a label.
+given: tags, skill names, project names, persona names, agent names, external ids,
+metadata keys, link types, and anti-pattern sources. Do not put a secret in a label.
 
 ### Scanning sessions saved before v0.11.0
 

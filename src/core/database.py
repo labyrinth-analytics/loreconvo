@@ -706,7 +706,9 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
     def __init__(self, config: Optional[Config] = None):
         self.config = config or Config()
         self.config.ensure_db_dir()
-        remediate_permissions(os.path.dirname(self.config.db_path))
+        # The hooks log to ~/.loreconvo wherever the database is.
+        for data_dir in {os.path.dirname(self.config.db_path), str(Path.home() / ".loreconvo")}:
+            remediate_permissions(data_dir)
         # In-process write serialization for multi-statement mutations. Also
         # guards reopening self._conn so the idle watchdog's release cannot
         # close it out from under an in-flight write (see release_idle_connection).
@@ -903,50 +905,98 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
     def _migrate_normalize_other_project_names(self):
         """Normalize project names outside the sessions table, once per name.
 
-        A row that would collide with one already stored under the normalized
-        name is left as it is.
+        Two spellings of one project become one. Nothing is dropped: an item
+        whose external_id is taken moves under a changed external_id, and
+        differing project texts are joined.
         """
-        def renames(table, column):
+        def renames(table, column="project"):
             names = [r[0] for r in self.conn.execute(
                 f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL")]
             return [(project_key(n), n) for n in names if project_key(n) not in ("", n)]
 
         projects = renames("projects", "name")
-        tables = ["memory_items", "dream_proposals"] if self._memory_items_available else []
-        items = {t: renames(t, "project") for t in tables}
-        if not projects and not any(items.values()):
+        configs = renames("agent_context_configs")
+        items = renames("memory_items") if self._memory_items_available else []
+        proposals = renames("dream_proposals") if self._memory_items_available else []
+        if not (projects or configs or items or proposals):
             return
         with self._write_context() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 for new, old in projects:
-                    # copy, repoint, delete: the audit table references the name
-                    added = conn.execute(
-                        "INSERT OR IGNORE INTO projects (name, description, expected_skills, "
-                        "default_persona, instructions) SELECT ?, description, expected_skills, "
-                        "default_persona, instructions FROM projects WHERE name = ?", (new, old))
-                    if added.rowcount:
-                        conn.execute("UPDATE project_instruction_audit SET project_name = ? "
-                                     "WHERE project_name = ?", (new, old))
-                        conn.execute("DELETE FROM projects WHERE name = ?", (old,))
-                if items.get("memory_items"):
+                    self._merge_project_row(conn, new, old)
+                for new, old in configs:
+                    self._merge_agent_context_configs(conn, new, old)
+                if items:
                     # The guard refuses to move one item of a superseded pair;
                     # here both items of every pair move together.
                     guard = conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' "
                                          "AND name='memory_items_project_link_guard'").fetchone()
                     if guard:
                         conn.execute("DROP TRIGGER memory_items_project_link_guard")
-                    for new, old in items["memory_items"]:
-                        conn.execute("UPDATE OR IGNORE memory_items SET project = ? WHERE project = ?",
-                                     (new, old))
+                    for new, old in items:
+                        moved = conn.execute(
+                            "UPDATE memory_items SET external_id = external_id || '#' || id "
+                            "WHERE project = ? AND external_id IN "
+                            "(SELECT external_id FROM memory_items WHERE project = ?)", (old, new))
+                        if moved.rowcount:
+                            logger.warning("project %s merged into %s: %d item(s) got a new external_id",
+                                           old, new, moved.rowcount)
+                        conn.execute("UPDATE memory_items SET project = ? WHERE project = ?", (new, old))
                     if guard:
                         conn.execute(guard[0])
-                for new, old in items.get("dream_proposals", ()):
+                for new, old in proposals:
                     conn.execute("UPDATE dream_proposals SET project = ? WHERE project = ?", (new, old))
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
+
+    @staticmethod
+    def _merge_project_row(conn, new: str, old: str) -> None:
+        """Move project row `old` to the name `new`, joining it with a row already there."""
+        columns = "description, expected_skills, default_persona, instructions, created_at"
+        moved = conn.execute(f"SELECT {columns} FROM projects WHERE name = ?", (old,)).fetchone()
+        if moved is None:
+            return  # another process renamed it first
+        kept = conn.execute(f"SELECT {columns} FROM projects WHERE name = ?", (new,)).fetchone()
+        values = list(moved)
+        if kept:
+            def join(column):
+                texts = [t for t in (kept[column], moved[column]) if t]
+                return "\n\n".join(dict.fromkeys(texts)) or None
+            skills = json.loads(kept["expected_skills"] or "[]") + json.loads(moved["expected_skills"] or "[]")
+            values = [join("description"), json.dumps(list(dict.fromkeys(skills))),
+                      kept["default_persona"] or moved["default_persona"], join("instructions"),
+                      kept["created_at"]]
+            logger.warning("project %s merged into %s", old, new)
+        # copy, repoint, delete: the audit table references the name
+        conn.execute(f"INSERT INTO projects (name, {columns}) VALUES (?, ?, ?, ?, ?, ?) "
+                     "ON CONFLICT(name) DO UPDATE SET description=excluded.description, "
+                     "expected_skills=excluded.expected_skills, default_persona=excluded.default_persona, "
+                     "instructions=excluded.instructions", (new, *values))
+        conn.execute("UPDATE project_instruction_audit SET project_name = ? WHERE project_name = ?", (new, old))
+        conn.execute("DELETE FROM projects WHERE name = ?", (old,))
+
+    @staticmethod
+    def _merge_agent_context_configs(conn, new: str, old: str) -> None:
+        """Move agent configs to the name `new`; an agent with both gets the topics of both."""
+        for row in conn.execute("SELECT agent_name, topics_json FROM agent_context_configs "
+                                "WHERE project = ?", (old,)).fetchall():
+            kept = conn.execute("SELECT topics_json FROM agent_context_configs WHERE agent_name = ? "
+                                "AND project = ?", (row["agent_name"], new)).fetchone()
+            if kept is None:
+                conn.execute("UPDATE agent_context_configs SET project = ? WHERE agent_name = ? "
+                             "AND project = ?", (new, row["agent_name"], old))
+                continue
+            topics = list(dict.fromkeys(json.loads(kept["topics_json"]) + json.loads(row["topics_json"])))
+            if len(topics) > MAX_TOPICS_PER_CONFIG:
+                logger.warning("agent context of %s for %s: kept %d of %d topics",
+                               row["agent_name"], new, MAX_TOPICS_PER_CONFIG, len(topics))
+            conn.execute("UPDATE agent_context_configs SET topics_json = ? WHERE agent_name = ? AND project = ?",
+                         (json.dumps(topics[:MAX_TOPICS_PER_CONFIG]), row["agent_name"], new))
+            conn.execute("DELETE FROM agent_context_configs WHERE agent_name = ? AND project = ?",
+                         (row["agent_name"], old))
 
     def _migrate_normalize_project_names(self):
         """Normalize all existing project names (SH-103918).
@@ -2289,7 +2339,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             return [{"error": "limit must be an integer 1-100", "status": "error"}]
 
         topic_clean = (topic or "").strip()[:500]
-        project_clean = normalize_project_name(project)
+        project_clean = project_key(project) if project else None
         truncated = False
 
         if not topic_clean:
@@ -2298,7 +2348,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                 "SELECT s.* FROM sessions s "
                 "JOIN anti_pattern_sessions ap ON ap.session_id = s.id"
             )
-            if project_clean:
+            if project_clean is not None:
                 sql += " WHERE s.project = ?"
                 params.append(project_clean)
             sql += " ORDER BY s.start_date DESC LIMIT ?"
@@ -2948,7 +2998,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         truncate_session_fields(session)
         # SH-103918: normalize project name on write so the store never
         # accumulates spelling variants of the same project.
-        session.project = normalize_project_name(session.project)
+        session.project = project_key(session.project) or None
         existing = self.conn.execute(
             "SELECT summary, project, surface, source, external_tool_session, "
             "start_date FROM sessions WHERE id = ?",
@@ -3273,10 +3323,8 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         params = [cutoff]
 
         if project:
-            normalized = normalize_project_name(project)
-            if normalized:
-                query += " AND project = ?"
-                params.append(normalized)
+            query += " AND project = ?"
+            params.append(project_key(project))
 
         if skill:
             query += " AND id IN (SELECT session_id FROM session_skills WHERE skill_name = ?)"
@@ -3317,7 +3365,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         if persona:
             sql += " AND s.id IN (SELECT session_id FROM persona_sessions WHERE persona_name LIKE ?)"
             params.append(persona + "%")
-        if normalized_project:
+        if normalized_project is not None:
             sql += " AND s.project = ?"
             params.append(normalized_project)
         if skills:
@@ -3423,7 +3471,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         max_passage_chars: int = 300,
         passages_per_session: int = 3,
     ) -> List[SearchResult]:
-        normalized_project = normalize_project_name(project) if project else None
+        normalized_project = project_key(project) if project else None
         filter_sql, filter_params = self._search_filter_sql(
             persona, tags, skills, normalized_project,
             include_external, include_expired, after, before)
@@ -3628,9 +3676,9 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         normalized = []
         seen = set()
         for raw in topics:
+            cleaned = "".join(ch for ch in raw if ch == "\t" or ord(ch) >= 0x20)
             # before lower(): some key shapes are upper case only
-            cleaned = "".join(ch for ch in redact_text(raw) if ch == "\t" or ord(ch) >= 0x20)
-            cleaned = cleaned.strip().lower()
+            cleaned = redact_text(cleaned).strip().lower()
             if not cleaned or len(cleaned) > _AGENT_CONTEXT_TOPIC_MAX_LEN:
                 raise ValueError("invalid_topics")
             if cleaned in seen:
@@ -3673,6 +3721,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         response; this method never returns an error dict itself.
         """
         self._validate_agent_context_agent_name(agent_name)
+        project = project_key(project) if isinstance(project, str) else project
         self._validate_agent_context_project(project)
         if not isinstance(max_results_per_topic, int) or isinstance(max_results_per_topic, bool) \
                 or not (1 <= max_results_per_topic <= 10):
@@ -3746,6 +3795,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
     def get_agent_context_config(self, agent_name: str, project: str) -> Optional[dict]:
         """Read the stored config row (any status) for (agent_name, project), or None."""
+        project = project_key(project)
         row = self.conn.execute(
             "SELECT * FROM agent_context_configs WHERE agent_name = ? AND project = ?",
             (agent_name, project),
@@ -3759,6 +3809,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
     def touch_agent_context_last_used(self, agent_name: str, project: str) -> None:
         """Update last_used_at on a successful inject_agent_context call."""
+        project = project_key(project)
         with self._write_context() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -3944,7 +3995,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         instructions: Optional[str] = None,
         session_id: Optional[str] = None
     ):
-        name = normalize_project_name(name) or name
+        name = project_key(name)
         description = description and redact_text(description)
         instructions = instructions and redact_text(instructions)
         old_row = self.conn.execute(
@@ -3967,13 +4018,15 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
     def create_project_payload(self, name: str, *args: Any, **kwargs: Any) -> dict:
         """The create_project tool body, shared by MCP and Hermes."""
         self.create_project(name, *args, **kwargs)
-        return {"status": "created", "project": normalize_project_name(name) or name}
+        return {"status": "created", "project": project_key(name)}
 
     def _audit_log_instruction_change(
         self, project_name: str, old_value: Optional[str],
         new_value: Optional[str], session_id: Optional[str] = None
     ):
         """Log a change to project instructions for audit trail."""
+        # an older version may have stored the old value with a key in it
+        old_value = old_value and redact_text(old_value)
         self.conn.execute(
             """INSERT INTO project_instruction_audit
                (project_name, session_id, old_value, new_value)
@@ -3982,7 +4035,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         )
 
     def get_project(self, project_name: str) -> Optional[dict]:
-        project_name = normalize_project_name(project_name) or project_name
+        project_name = project_key(project_name)
         row = self.conn.execute(
             "SELECT * FROM projects WHERE name = ?", (project_name,)
         ).fetchone()
@@ -4051,7 +4104,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         When a project is specified and returns empty results, automatically expands
         the search window to older sessions (progressively: 30, 90, 365 days, all-time).
         """
-        normalized_project = normalize_project_name(project)
+        normalized_project = project_key(project) if project else None
         result = self._get_suggestions_with_window(project, persona, days_back, limit)
 
         if result["suggestions"] or not normalized_project:
@@ -4091,7 +4144,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         days_back: int = 14, limit: int = 5
     ) -> dict:
         """Get suggestions with a specific window. Internal helper method."""
-        normalized_project = normalize_project_name(project)
+        normalized_project = project_key(project) if project else None
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days_back)).isoformat().replace('+00:00', 'Z')
         suggestions = []
 
@@ -4103,7 +4156,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
               AND open_questions != '[]'
         """
         oq_params: list = [cutoff]
-        if normalized_project:
+        if normalized_project is not None:
             oq_sql += " AND project = ?"
             oq_params.append(normalized_project)
         if persona:
@@ -4134,7 +4187,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
               AND decisions != '[]'
         """
         dec_params: list = [cutoff]
-        if normalized_project:
+        if normalized_project is not None:
             dec_sql += " AND project = ?"
             dec_params.append(normalized_project)
         if persona:
@@ -4162,7 +4215,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
         # 3. Skill gaps (project expected_skills not used recently)
         skill_gaps = []
-        if normalized_project:
+        if normalized_project is not None:
             proj_row = self.conn.execute(
                 "SELECT expected_skills FROM projects WHERE name = ?",
                 (normalized_project,)
@@ -4357,7 +4410,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                      for a in (session_dict.get("artifacts") or [])]
 
         surface = str(session_dict.get("surface", "") or "")
-        project = normalize_project_name(session_dict.get("project") or None)
+        project = project_key(str(session_dict.get("project") or "")) or None
         origin_machine = str(session_dict.get("origin_machine", "") or "")
 
         self.conn.execute(
@@ -4641,7 +4694,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             existing.surface = surface
 
         if project is not None:
-            project = normalize_project_name(project)
+            project = project_key(project) or None
             set_parts.append("project = ?")
             params.append(project)
             existing.project = project
@@ -5187,7 +5240,6 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
         Filters by project/surface when provided. Reads from consolidation.log.
         """
-        project = project_key(project)
         if log_path is None:
             lore_dir = Path(self.config.db_path).parent
             log_path = str(lore_dir / "consolidation.log")
@@ -5407,7 +5459,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                "WHERE open_questions IS NOT NULL AND open_questions != '[]'")
         params: list = []
         if project:
-            normalized = normalize_project_name(project)
+            normalized = project_key(project)
             sql += " AND project = ?"
             params.append(normalized)
         sql += " ORDER BY start_date ASC, id ASC"
@@ -5558,7 +5610,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         params: list = []
         if project:
             sql += " AND project = ?"
-            params.append(normalize_project_name(project))
+            params.append(project_key(project))
         sql += " ORDER BY start_date ASC, id ASC"
         session_ids = []
         for row in self.conn.execute(sql, params).fetchall():
@@ -5620,7 +5672,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         params: list = [OPEN_QUESTION_ITEM_TYPE, OPEN_QUESTION_EXTERNAL_ID_PREFIX + "%"]
         if project:
             sql += " AND m.project = ?"
-            params.append(question_project(normalize_project_name(project)))
+            params.append(question_project(project_key(project)))
         sql += " ORDER BY m.created_at ASC"
         open_rows = self.conn.execute(sql, params).fetchall()
 

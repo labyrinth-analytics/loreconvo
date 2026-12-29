@@ -100,7 +100,7 @@ class PortabilityMixin:
             session.content_hash
             or self.compute_content_hash(session.title, session.summary, session.created_at)
         )
-        session.project = _db().normalize_project_name(session.project)
+        session.project = _db().project_key(session.project) or None
         origin_machine = session.origin_machine or self._get_origin_machine()
         present = fields_present
         if present is None:
@@ -369,7 +369,7 @@ class PortabilityMixin:
                 id=raw_s.get("id", ""),
                 title=title,
                 surface=raw_s.get("surface", ""),
-                project=raw_s.get("project"),
+                project=str(raw_s.get("project") or "") or None,
                 start_date=raw_s.get("start_date", ""),
                 end_date=raw_s.get("end_date"),
                 summary=summary,

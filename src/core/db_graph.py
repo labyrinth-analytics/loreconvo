@@ -53,7 +53,7 @@ class GraphMixin:
         See the architecture proposal for the full design and invariant list:
         docs/agent-reports/architecture/proposals/loreconvo_kg_mermaid_graph_tool_20260804.md
         """
-        seed_project = _db().project_key(seed_project)
+        seed_project = _db().project_key(seed_project) or seed_project
         depth = max(0, min(int(depth), self.GRAPH_MAX_DEPTH))
         max_nodes = max(self.GRAPH_MIN_NODES, min(int(max_nodes), self.GRAPH_MAX_NODES))
         max_edges = 5 * max_nodes
