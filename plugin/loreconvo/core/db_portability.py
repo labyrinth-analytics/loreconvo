@@ -41,7 +41,7 @@ class PortabilityMixin:
 
         if project:
             query += " AND project = ?"
-            params.append(project)
+            params.append(_db().project_key(project))
 
         query += " ORDER BY start_date DESC LIMIT ?"
         params.append(limit)
@@ -100,6 +100,7 @@ class PortabilityMixin:
             session.content_hash
             or self.compute_content_hash(session.title, session.summary, session.created_at)
         )
+        session.project = _db().normalize_project_name(session.project)
         origin_machine = session.origin_machine or self._get_origin_machine()
         present = fields_present
         if present is None:
@@ -533,6 +534,7 @@ class PortabilityMixin:
     ) -> tuple:
         """Return consolidation log entries with the digest status the MCP
         get_dream_log tool attaches (digest_status)."""
+        project = _db().project_key(project)
         lore_dir = Path(self.config.db_path).parent
         log_path = str(lore_dir / "consolidation.log")
         entries = self.get_consolidation_log_entries(

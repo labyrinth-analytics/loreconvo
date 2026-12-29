@@ -58,6 +58,7 @@ from .storage_core import (
     sanitize_fts_query,
     has_precise_lookup_token,
     normalize_project_name,
+    project_key,
     PROJECT_ALIASES,
     session_visibility_clause,
     OPEN_QUESTION_EXTERNAL_ID_PREFIX,
@@ -259,7 +260,8 @@ def _truncate_text(value):
 def truncate_session_fields(session: Session) -> bool:
     """Cap session.summary/reasoning_notes and each decisions/open_questions
     item at the ratified DIRECT-path lengths (SH-101938), mutating session
-    in place.
+    in place. Text to be cut is redacted first: a cut through a key would
+    leave a start that no longer looks like one.
 
     The direct-write path (save_session) deliberately allows MORE than the
     SessionEnd hook path: the hook caps (500/8000, SH-13531) defend against
@@ -276,12 +278,12 @@ def truncate_session_fields(session: Session) -> bool:
     truncated = False
     if session.summary and len(session.summary) > _MAX_DIRECT_SUMMARY_LENGTH:
         session.summary = _truncate_if_needed(
-            session.summary, _MAX_DIRECT_SUMMARY_LENGTH, "summary"
+            redact_text(session.summary), _MAX_DIRECT_SUMMARY_LENGTH, "summary"
         )
         truncated = True
     if session.reasoning_notes and len(session.reasoning_notes) > _MAX_DIRECT_SUMMARY_LENGTH:
         session.reasoning_notes = _truncate_if_needed(
-            session.reasoning_notes, _MAX_DIRECT_SUMMARY_LENGTH, "reasoning_notes"
+            redact_text(session.reasoning_notes), _MAX_DIRECT_SUMMARY_LENGTH, "reasoning_notes"
         )
         truncated = True
 
@@ -291,7 +293,7 @@ def truncate_session_fields(session: Session) -> bool:
         for item in items:
             if item and len(item) > _MAX_DIRECT_LIST_ITEM_LENGTH:
                 capped.append(
-                    _truncate_if_needed(item, _MAX_DIRECT_LIST_ITEM_LENGTH, field_name)
+                    _truncate_if_needed(redact_text(item), _MAX_DIRECT_LIST_ITEM_LENGTH, field_name)
                 )
                 truncated = True
             else:
@@ -704,6 +706,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
     def __init__(self, config: Optional[Config] = None):
         self.config = config or Config()
         self.config.ensure_db_dir()
+        remediate_permissions(os.path.dirname(self.config.db_path))
         # In-process write serialization for multi-statement mutations. Also
         # guards reopening self._conn so the idle watchdog's release cannot
         # close it out from under an in-flight write (see release_idle_connection).
@@ -895,6 +898,55 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                 )
             self.conn.commit()
         self._migrate_normalize_project_names()
+        self._migrate_normalize_other_project_names()
+
+    def _migrate_normalize_other_project_names(self):
+        """Normalize project names outside the sessions table, once per name.
+
+        A row that would collide with one already stored under the normalized
+        name is left as it is.
+        """
+        def renames(table, column):
+            names = [r[0] for r in self.conn.execute(
+                f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL")]
+            return [(project_key(n), n) for n in names if project_key(n) not in ("", n)]
+
+        projects = renames("projects", "name")
+        tables = ["memory_items", "dream_proposals"] if self._memory_items_available else []
+        items = {t: renames(t, "project") for t in tables}
+        if not projects and not any(items.values()):
+            return
+        with self._write_context() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for new, old in projects:
+                    # copy, repoint, delete: the audit table references the name
+                    added = conn.execute(
+                        "INSERT OR IGNORE INTO projects (name, description, expected_skills, "
+                        "default_persona, instructions) SELECT ?, description, expected_skills, "
+                        "default_persona, instructions FROM projects WHERE name = ?", (new, old))
+                    if added.rowcount:
+                        conn.execute("UPDATE project_instruction_audit SET project_name = ? "
+                                     "WHERE project_name = ?", (new, old))
+                        conn.execute("DELETE FROM projects WHERE name = ?", (old,))
+                if items.get("memory_items"):
+                    # The guard refuses to move one item of a superseded pair;
+                    # here both items of every pair move together.
+                    guard = conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' "
+                                         "AND name='memory_items_project_link_guard'").fetchone()
+                    if guard:
+                        conn.execute("DROP TRIGGER memory_items_project_link_guard")
+                    for new, old in items["memory_items"]:
+                        conn.execute("UPDATE OR IGNORE memory_items SET project = ? WHERE project = ?",
+                                     (new, old))
+                    if guard:
+                        conn.execute(guard[0])
+                for new, old in items.get("dream_proposals", ()):
+                    conn.execute("UPDATE dream_proposals SET project = ? WHERE project = ?", (new, old))
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
 
     def _migrate_normalize_project_names(self):
         """Normalize all existing project names (SH-103918).
@@ -2137,7 +2189,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             raise ValueError("Invalid session_id: must be a non-empty string <= 255 chars")
 
         source = (source or "unknown").strip()[:128]
-        reason = (reason or "").strip()[:500]
+        reason = redact_text(reason or "").strip()[:500]
 
         with self._write_context() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -2189,7 +2241,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             raise ValueError("Invalid session_id: must be a non-empty string <= 255 chars")
 
         source = (source or "unknown").strip()[:128]
-        reason = (reason or "").strip()[:500]
+        reason = redact_text(reason or "").strip()[:500]
 
         with self._write_context() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -2231,13 +2283,13 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                    uses FTS5 search_sessions with a fan-out heuristic;
                    result may be truncated if anti-patterns are sparse.
             limit: Max results to return (1-100). Defaults to 10.
-            project: Restrict to a specific project slug. Case-sensitive.
+            project: Restrict to a specific project.
         """
         if not isinstance(limit, int) or limit < 1 or limit > 100:
             return [{"error": "limit must be an integer 1-100", "status": "error"}]
 
         topic_clean = (topic or "").strip()[:500]
-        project_clean = (project or "").strip() or None
+        project_clean = normalize_project_name(project)
         truncated = False
 
         if not topic_clean:
@@ -3576,7 +3628,8 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         normalized = []
         seen = set()
         for raw in topics:
-            cleaned = "".join(ch for ch in raw if ch == "\t" or ord(ch) >= 0x20)
+            # before lower(): some key shapes are upper case only
+            cleaned = "".join(ch for ch in redact_text(raw) if ch == "\t" or ord(ch) >= 0x20)
             cleaned = cleaned.strip().lower()
             if not cleaned or len(cleaned) > _AGENT_CONTEXT_TOPIC_MAX_LEN:
                 raise ValueError("invalid_topics")
@@ -3803,7 +3856,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
             """INSERT OR REPLACE INTO persona_sessions
                (persona_name, session_id, relevance_note)
                VALUES (?, ?, ?)""",
-            (persona_name, session_id, relevance_note)
+            (persona_name, session_id, relevance_note and redact_text(relevance_note))
         )
         self.conn.commit()
 
@@ -3891,6 +3944,9 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         instructions: Optional[str] = None,
         session_id: Optional[str] = None
     ):
+        name = normalize_project_name(name) or name
+        description = description and redact_text(description)
+        instructions = instructions and redact_text(instructions)
         old_row = self.conn.execute(
             "SELECT instructions FROM projects WHERE name = ?", (name,)
         ).fetchone()
@@ -3911,7 +3967,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
     def create_project_payload(self, name: str, *args: Any, **kwargs: Any) -> dict:
         """The create_project tool body, shared by MCP and Hermes."""
         self.create_project(name, *args, **kwargs)
-        return {"status": "created", "project": name}
+        return {"status": "created", "project": normalize_project_name(name) or name}
 
     def _audit_log_instruction_change(
         self, project_name: str, old_value: Optional[str],
@@ -3926,6 +3982,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
         )
 
     def get_project(self, project_name: str) -> Optional[dict]:
+        project_name = normalize_project_name(project_name) or project_name
         row = self.conn.execute(
             "SELECT * FROM projects WHERE name = ?", (project_name,)
         ).fetchone()
@@ -4246,7 +4303,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                 params.extend(session_id_filter)
             elif project:
                 query += " AND project = ?"
-                params.append(project)
+                params.append(project_key(project))
 
         query += " ORDER BY start_date DESC LIMIT 1000"
         rows = self.conn.execute(query, params).fetchall()
@@ -4300,7 +4357,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
                      for a in (session_dict.get("artifacts") or [])]
 
         surface = str(session_dict.get("surface", "") or "")
-        project = session_dict.get("project") or None
+        project = normalize_project_name(session_dict.get("project") or None)
         origin_machine = str(session_dict.get("origin_machine", "") or "")
 
         self.conn.execute(
@@ -4860,6 +4917,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
     def upsert_memory_digest(self, project: str, surface: Optional[str], data: dict) -> None:
         """Insert or update a memory digest keyed by (project, surface)."""
+        project = project_key(project) or ""
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         source_session_ids = data.get("source_session_ids")
         source_session_ids_json = (
@@ -4969,6 +5027,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
     def get_memory_digest(self, project: str, surface: Optional[str]) -> Optional[dict]:
         """Return the current digest for (project, surface) as a dict, or None."""
+        project = project_key(project)
         row = self.conn.execute(
             "SELECT * FROM memory_digests WHERE project=? AND surface IS ?",
             (project or "", surface)
@@ -4989,6 +5048,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
     def update_digest_disabled(self, project: str, surface: Optional[str], disabled: bool) -> None:
         """Set the disabled flag on a digest to suppress auto-load injection."""
+        project = project_key(project)
         self.conn.execute(
             "UPDATE memory_digests SET disabled=? WHERE project=? AND surface IS ?",
             (1 if disabled else 0, project or "", surface)
@@ -5127,6 +5187,7 @@ class SessionDatabase(GraphMixin, PortabilityMixin, SemanticMixin, MemoryItemsMi
 
         Filters by project/surface when provided. Reads from consolidation.log.
         """
+        project = project_key(project)
         if log_path is None:
             lore_dir = Path(self.config.db_path).parent
             log_path = str(lore_dir / "consolidation.log")

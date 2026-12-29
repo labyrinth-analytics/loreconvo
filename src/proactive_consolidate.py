@@ -21,6 +21,7 @@ import sys
 import argparse
 import logging
 import logging.handlers
+import os
 import subprocess
 from pathlib import Path
 
@@ -41,6 +42,7 @@ def _setup_logging():
         )
         formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
         handler.setFormatter(formatter)
+        os.chmod(_LOG_PATH, 0o600)
         logger.addHandler(handler)
 
     return logger
@@ -97,6 +99,7 @@ def main():
             HeuristicConsolidator, ProactiveTrigger, check_proactive_consolidation,
         )
         from core.database import SessionDatabase
+        from core.storage_core import project_key
 
         gate_logger = logging.getLogger(check_proactive_consolidation.__module__)
         gate_logger.setLevel(logging.INFO)
@@ -108,7 +111,8 @@ def main():
         db = SessionDatabase(config=config)
         try:
             trigger = check_proactive_consolidation(
-                project=args.project,
+                # the hook passes the folder name; sessions are stored normalized
+                project=project_key(args.project),
                 surface=args.surface,
                 source="session",  # SessionEnd hook source is always 'session'
                 is_pro=is_pro,

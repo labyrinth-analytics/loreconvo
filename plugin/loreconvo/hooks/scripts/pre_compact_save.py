@@ -166,7 +166,7 @@ def main():
         transcript_path = hook_input.get("transcript_path", "")
         trigger = hook_input.get("trigger", "auto")
         cwd = hook_input.get("cwd", "")
-        project = os.path.basename(cwd.rstrip("/")) if cwd else None
+        project = _storage.project_from_cwd(cwd)
         surface = get_surface_from_hook_input(hook_input)
 
         parsed = parse_transcript(transcript_path)

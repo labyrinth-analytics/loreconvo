@@ -5,6 +5,8 @@
 #
 # Production version: stdout goes to Claude, stderr goes to log
 
+umask 077  # the folder and logs hold project names and session titles
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # Runtime resolver (SH-108652): plugin mode (locked env) or legacy uvx, one place.

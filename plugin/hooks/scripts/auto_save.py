@@ -39,6 +39,7 @@ ensure_schema = _storage.ensure_schema
 upsert_session = _storage.upsert_session
 redact_parsed_session = _storage.redact_parsed_session
 redact_text = _storage.redact_text
+project_from_cwd = _storage.project_from_cwd
 # One predicate for "explicit agent save" (SH-108245): shared with the summarizer.
 _has_explicit_save_signature = _storage.has_explicit_save_signature
 # One derivation of truncate-with-marker (SH-101877): the hook path and the
@@ -437,7 +438,7 @@ def main():
         session_id = hook_input.get("session_id", "unknown")
         transcript_path = hook_input.get("transcript_path", "")
         cwd = hook_input.get("cwd", "")
-        project = os.path.basename(cwd.rstrip("/")) if cwd else None
+        project = project_from_cwd(cwd)
         surface = get_surface_from_hook_input(hook_input)
 
         # Parse transcript

@@ -51,6 +51,7 @@ class MemoryItemsMixin:
                 "message": "Structured memory items require SQLite >= 3.38.0 "
                            "(json1); unavailable on this installation.",
             }
+        project = _db().normalize_project_name(project) or project
         if not title or not title.strip():
             return {"ok": False, "code": "invalid_title", "message": "title is required and must be non-empty."}
 
@@ -182,7 +183,7 @@ class MemoryItemsMixin:
             params.append(item_type)
         if project is not None:
             clauses.append("project = ?")
-            params.append(project)
+            params.append(_db().project_key(project))
         if status is not None:
             clauses.append("status = ?")
             params.append(status)
@@ -562,6 +563,7 @@ class MemoryItemsMixin:
                            "(json1); unavailable on this installation.",
             }
 
+        new_project = _db().normalize_project_name(new_project)
         truncated = False
         with self._write_context() as conn:
             conn.execute("BEGIN IMMEDIATE")

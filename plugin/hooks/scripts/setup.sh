@@ -3,6 +3,8 @@
 # locked-environment lifecycle (SH-108652). Hooks never install; this is the one place
 # that does, in a detached background sync, so a session never waits on it.
 
+umask 077  # the folder and logs hold project names and session titles
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 . "$SCRIPT_DIR/_runtime.sh"

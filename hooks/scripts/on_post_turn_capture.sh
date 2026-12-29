@@ -1,6 +1,8 @@
 #!/bin/bash
 # LoreConvo opt-in PostToolUse capture hook.
 
+umask 077  # the folder and logs hold project names and session titles
+
 # Fast exit before runtime startup or filesystem access when disabled.
 if [ "${LORECONVO_POST_TURN_CAPTURE:-0}" != "1" ]; then
     exit 0

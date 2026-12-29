@@ -3,6 +3,8 @@
 # Receives JSON via stdin with session_id, transcript_path, and trigger
 # Fires before both manual (/compact) and auto (context limit) compaction
 
+umask 077  # the folder and logs hold project names and session titles
+
 LOG="$HOME/.loreconvo/hook.log"
 mkdir -p "$(dirname "$LOG")"
 

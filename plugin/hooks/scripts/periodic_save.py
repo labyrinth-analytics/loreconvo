@@ -24,6 +24,7 @@ sys.path.insert(0, str(_SCRIPT_DIR))
 # auto_save resolves utc_now_iso through _bootstrap; reuse it rather than
 # bootstrapping a second copy (this module already reuses its helpers).
 from auto_save import (
+    project_from_cwd,
     capture_verbatim, find_background_program, get_db_path, parse_transcript, save_to_db, summarizer_configured,
     utc_now_iso,
 )
@@ -86,7 +87,7 @@ def main():
         session_id = hook_input.get("session_id", "unknown")
         transcript_path = hook_input.get("transcript_path", "")
         cwd = hook_input.get("cwd", "")
-        project = os.path.basename(cwd.rstrip("/")) if cwd else None
+        project = project_from_cwd(cwd)
 
         if not transcript_path:
             sys.exit(0)

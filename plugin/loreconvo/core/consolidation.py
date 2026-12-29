@@ -29,6 +29,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+from .storage_core import project_key
+
 _SUMMARY_TRUNCATE = 2000   # chars per session before extraction
 _AGING_DAYS = 90           # sessions older than this become 'aging'
 _STALE_DAYS = 180          # sessions older than this become 'stale'
@@ -286,7 +288,7 @@ class HeuristicConsolidator:
           'lock_held'    -- another consolidation is running
           'no_sessions'  -- no sessions found for this project/surface
         """
-        project = project or ""  # sessions without a project share one digest
+        project = project_key(project) or ""  # sessions without a project share one digest
         # Acquire OS-level lock to prevent concurrent runs
         lock_file = self._acquire_lock()
         if lock_file is None:

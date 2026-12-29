@@ -4,6 +4,8 @@
 #
 # Production version: slim logging, errors visible in hook.log
 
+umask 077  # the folder and logs hold project names and session titles
+
 LOG="$HOME/.loreconvo/hook.log"
 mkdir -p "$(dirname "$LOG")"
 

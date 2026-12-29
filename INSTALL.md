@@ -1029,8 +1029,11 @@ Patterns that are redacted automatically:
 - Bearer tokens and JWTs in authorization-style values
 - PEM private keys (`-----BEGIN ... PRIVATE KEY-----` headers and similar)
 
-The redaction covers all write paths: `save_session`, `save_memory_item`,
-`update_memory_item`, `merge_session`, and `import_session`.
+The redaction covers the text you and your agents write: sessions, memory items,
+imports, project descriptions and instructions, persona notes, anti-pattern reasons,
+and agent context topics. Short labels that LoreConvo matches exactly are stored as
+given: tags, skill names, project names, persona names, and agent names. Do not put a
+secret in a label.
 
 ### Scanning sessions saved before v0.11.0
 
@@ -1040,8 +1043,8 @@ To clean up any secrets stored before this update, run:
 loreconvo-scan-secrets
 ```
 
-This command scans your store (default: `~/.loreconvo/sessions.db`) and reports any
-matches without changing anything. Add `--apply` to redact matches in place:
+This command scans the sessions and memory items in your store (default:
+`~/.loreconvo/sessions.db`) and reports any matches without changing anything. Add `--apply` to redact matches in place:
 
 ```bash
 loreconvo-scan-secrets --apply

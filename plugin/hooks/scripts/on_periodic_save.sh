@@ -3,6 +3,8 @@
 # Saves a rolling snapshot every LORECONVO_CAPTURE_INTERVAL tool calls.
 # Disabled by default (LORECONVO_CAPTURE_INTERVAL=0 or unset).
 
+umask 077  # the folder and logs hold project names and session titles
+
 # Fast exit when disabled -- avoids Python startup cost on every tool call
 INTERVAL="${LORECONVO_CAPTURE_INTERVAL:-0}"
 case "$INTERVAL" in

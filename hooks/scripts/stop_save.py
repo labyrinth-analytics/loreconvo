@@ -17,6 +17,7 @@ from pathlib import Path
 _SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPT_DIR))
 from auto_save import (
+    project_from_cwd,
     auto_save_tags,
     capture_verbatim,
     get_db_path,
@@ -37,7 +38,7 @@ def main():
         session_id = hook_input.get("session_id", "unknown")
         transcript_path = hook_input.get("transcript_path", "")
         cwd = hook_input.get("cwd", "")
-        project = os.path.basename(cwd.rstrip("/")) if cwd else None
+        project = project_from_cwd(cwd)
         surface = get_surface_from_hook_input(hook_input)
 
         if not transcript_path:

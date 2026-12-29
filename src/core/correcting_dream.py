@@ -31,6 +31,7 @@ from pathlib import Path
 
 from . import summarizer_backends as sb
 from .secret_redaction import redact_secrets
+from .storage_core import normalize_project_name
 
 logger = logging.getLogger(__name__)
 
@@ -198,6 +199,7 @@ def run(db, project, max_items=DEFAULT_MAX_ITEMS, dry_run=True, *,
     """Review up to max_items open items of one project. See module docstring."""
     if not _valid_text(project):
         return _fail("invalid_argument", "project must be a non-empty string.")
+    project = normalize_project_name(project) or project
     if not _is_real_int(max_items) or not 1 <= max_items <= MAX_ITEMS_LIMIT:
         return _fail("invalid_argument",
                      f"max_items must be an integer in 1..{MAX_ITEMS_LIMIT}.")
@@ -329,6 +331,7 @@ def list_proposals(db, project, include_stale=False):
     """Pending proposals for a project. Stale pending rows only with include_stale."""
     if not _valid_text(project):
         return _fail("invalid_argument", "project must be a non-empty string.")
+    project = normalize_project_name(project) or project
     if not isinstance(include_stale, bool):
         return _fail("invalid_argument", "include_stale must be a boolean.")
     err = _unavailable(db)
@@ -356,6 +359,7 @@ def resolve(db, project, proposal_id, decision):
     still clear the queue."""
     if not _valid_text(project):
         return _fail("invalid_argument", "project must be a non-empty string.")
+    project = normalize_project_name(project) or project
     if not _valid_text(proposal_id):
         return _fail("invalid_argument", "proposal_id must be a non-empty string.")
     if decision not in DECISIONS:

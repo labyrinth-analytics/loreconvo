@@ -4,6 +4,24 @@
 
 ### Fixed
 
+- SH-109648: a project folder whose name has capital letters lost its automatic context.
+  Hooks saved and looked up the raw folder name while the server stored the normalized
+  one, so session start loaded nothing. `project_key()` and `project_from_cwd()` in
+  `storage_core.py` are now the only two rules, used by every hook save (`upsert_session`),
+  session start, digests, consolidation, memory items, dream proposals, projects, exports,
+  imports and the graph. Opening the store renames older rows in `projects`,
+  `memory_items` and `dream_proposals`; a row that would collide keeps its old name.
+- SH-109648: opt-in consolidation found no sessions for a project folder with
+  capital letters, because the store keeps project names in lower case. The runner now
+  uses the stored form.
+- SH-109648: the text Hermes adds to a conversation by itself (`prefetch`) carries the same
+  untrusted-data marker as the Hermes tools, and can no longer end the memory block that
+  Hermes puts around it.
+- SH-109648: secrets are redacted in project descriptions and instructions, persona notes,
+  anti-pattern reasons and agent context topics. Text that is too long is redacted before
+  it is cut, so the start of a key is not left behind.
+- SH-109648: hooks create `~/.loreconvo` and its logs readable by the owner only, and opening
+  the store corrects older logs.
 - SH-109618: background session summaries now start from the generated `plugin/`
   folder. The hooks looked for `session_summarizer.py` and
   `proactive_consolidate.py` only in `src/`, which that folder does not have, and

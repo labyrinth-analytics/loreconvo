@@ -625,6 +625,7 @@ def upsert_session(conn: sqlite3.Connection, session_id: str, title: str,
     decisions = redact_json_text(decisions)
     artifacts = redact_json_text(artifacts)
     open_questions = redact_json_text(open_questions)
+    project = normalize_project_name(project)
     existing = conn.execute(
         "SELECT summary, project, surface, source, external_tool_session "
         "FROM sessions WHERE id=?",
@@ -909,17 +910,22 @@ def _truncate_if_needed(value, max_length, field_name):
 # ---------------------------------------------------------------------------
 
 def remediate_permissions(data_dir: str) -> None:
-    """Fix permissions on the data directory and database files.
+    """Fix permissions on LoreConvo's own data directory.
 
-    Stats the data directory, sessions.db, and any -wal/-shm sidecars.
-    Chmods to 0700 (directory) or 0600 (files) when the current mode is
-    wider. Logs once per process which files were corrected.
+    Stats the data directory, sessions.db, any -wal/-shm sidecars, and the
+    logs. Chmods to 0700 (directory) or 0600 (files) when the current mode is
+    wider. Does nothing for a folder LoreConvo did not name: LORECONVO_DB may
+    point into a folder that also holds the user's other files.
 
     Opens no SQLite connection, takes no database lock, and is safe to
     run concurrently with anything including an active writer.
     """
     data_path = Path(data_dir)
+    if data_path.name not in (".loreconvo", "loreconvo"):
+        return
     files_to_check = [data_path]
+    files_to_check += [p for pattern in ("*.log", "*.log.*")
+                       for p in data_path.glob(pattern) if not p.is_symlink()]
     db_path = data_path / "sessions.db"
     if db_path.exists():
         files_to_check.append(db_path)
@@ -936,7 +942,7 @@ def remediate_permissions(data_dir: str) -> None:
                 target_mode = 0o700
             else:
                 target_mode = 0o600
-            if current_mode != target_mode:
+            if current_mode & ~target_mode:
                 os.chmod(path, target_mode)
                 logger.info(
                     "remediate_permissions: corrected %s from 0%o to 0%o",
@@ -979,6 +985,22 @@ def normalize_project_name(project: str | None) -> str | None:
     # Collapse runs of underscores and strip leading/trailing
     collapsed = re.sub(r'_+', '_', canonical).strip('_')
     return collapsed if collapsed else None
+
+
+def project_key(project: str | None) -> str | None:
+    """The stored form of a project given as a filter or a column value.
+
+    None stays None (no filter). A blank name becomes "", which matches only
+    rows without a project: it must never turn a filter off.
+    """
+    if project is None:
+        return None
+    return normalize_project_name(project) or ""
+
+
+def project_from_cwd(cwd: str | None) -> str | None:
+    """The project of a working folder, as sessions are stored."""
+    return normalize_project_name(os.path.basename(cwd.rstrip("/"))) if cwd else None
 
 
 def purge_verbatim(conn: sqlite3.Connection, scope_type: str, scope_value=None) -> int:

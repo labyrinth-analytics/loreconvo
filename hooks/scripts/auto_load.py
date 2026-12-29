@@ -42,6 +42,7 @@ except BootstrapError as exc:
 _open_conn = _storage._open_conn
 session_visibility_clause = _storage.session_visibility_clause
 redact_text = _storage.redact_text
+project_from_cwd = _storage.project_from_cwd
 
 # Robust sibling import (SH-13436 r5): resolve this script's own directory
 # explicitly rather than relying on sys.path[0], which is invocation-path
@@ -166,18 +167,20 @@ def query_recent_sessions(db_path, cwd, days_back=14, limit=10):
         summary_source_col = ", summary_source" if "summary_source" in col_names else ""
 
         if cwd:
-            project = os.path.basename(cwd.rstrip("/"))
+            # The folder name itself finds rows saved by an older version that
+            # no server has renamed yet.
+            projects = (project_from_cwd(cwd), os.path.basename(cwd.rstrip("/")))
             cursor = conn.execute(
                 "SELECT id, title, project, summary, decisions, artifacts,"
                 " open_questions, tags, start_date, end_date, source"
                 + summary_source_col + kf_col +
                 " FROM sessions"
-                " WHERE project = ?"
+                " WHERE project IN (?, ?)"
                 " AND start_date >= ?"
                 " AND (source IS NULL OR source = 'session')"
                 + visibility_filter +
                 " ORDER BY start_date DESC LIMIT ?",
-                (project, cutoff, limit),
+                (*projects, cutoff, limit),
             )
             sessions = [dict(row) for row in cursor.fetchall()]
 
@@ -212,7 +215,7 @@ def index_memory_md(db_path, project_dir):
 
         abs_path = str(memory_path.resolve())
         session_id = str(uuid.uuid5(MEMORY_MD_NAMESPACE, abs_path))
-        project_name = Path(project_dir).name
+        project_name = project_from_cwd(str(project_dir))
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
         conn = _open_conn(db_path, busy_timeout_ms=2000)
@@ -389,8 +392,8 @@ def format_context(sessions, cwd, db_path=None, session_nonce=None):
             try:
                 conn = _open_conn(db_path, busy_timeout_ms=2000)
                 row = conn.execute(
-                    "SELECT instructions FROM projects WHERE name = ?",
-                    (project_name,)
+                    "SELECT instructions FROM projects WHERE name IN (?, ?) ORDER BY name = ? DESC",
+                    (project_from_cwd(cwd), project_name, project_from_cwd(cwd))
                 ).fetchone()
                 conn.close()
                 if row and row[0]:
@@ -658,7 +661,7 @@ def main():
         # Wrapped separately (own untrusted-boundary + CONSOLIDATED DIGEST
         # provenance tag, SH-13436) rather than prepended raw -- order is
         # preserved as before: digest first, then sessions.
-        project_name = os.path.basename(cwd) if cwd else ""
+        project_name = project_from_cwd(cwd) or ""
         surface = get_surface_from_hook_input(hook_input)
         digest_md = query_digest_for_injection(db_path, project_name, surface)
         if digest_md:

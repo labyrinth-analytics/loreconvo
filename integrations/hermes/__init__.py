@@ -176,6 +176,15 @@ def _convert_args(schema: Dict[str, Any], args: Dict[str, Any]) -> Optional[str]
     return None
 
 
+# What Hermes's sanitize_context() removes from recalled text. Removing it can
+# join the text on both sides into a working tag that ends Hermes's memory
+# block, so prefetch() leaves nothing for it to remove.
+def _defuse_host_fence(text: str) -> str:
+    """Rewrite Hermes's own memory-block markup inside recalled text."""
+    text = re.sub(r"memory-context", "memory context", text, flags=re.IGNORECASE)
+    return re.sub(r"\[(?=System note:)", "(", text, flags=re.IGNORECASE)
+
+
 def _framed(value: Any) -> Any:
     """Wrap recalled text in the same untrusted-data boundary as the MCP tools."""
     return _import_loreconvo("trust_framing").frame_recalled(value)
@@ -378,7 +387,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
             self._db.apply_decision_status([sr.session for sr in results], include_resolved=False)
 
             # Build a compact recall block from SearchResult objects
-            lines: List[str] = ["[LoreConvo recall]"]
+            lines: List[str] = []
             session_count = 0
             decisions_seen: set = set()
 
@@ -402,7 +411,10 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                     lines.append(f"  [open question] {q}")
 
             self._last_prefetch_count = session_count
-            return "\n".join(lines[:20])  # Cap at 20 lines
+            if not lines:
+                return ""
+            recalled = _defuse_host_fence("\n".join(lines[:19]))  # with the heading, 20
+            return "[LoreConvo recall]\n" + _framed(recalled)
         except Exception as exc:
             logger.debug("LoreConvo prefetch failed: %s", exc)
             self._last_prefetch_count = 0
@@ -442,6 +454,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         def _save() -> None:
             try:
                 Session = _import_loreconvo("models").Session
+                redact_text = _import_loreconvo("storage_core").redact_text
 
                 now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -456,7 +469,7 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
                             if isinstance(p, dict) and p.get("type") == "text"
                         ]
                         content = " ".join(text_parts)
-                    content = str(content)[:500]
+                    content = redact_text(str(content))[:500]  # before the cut
                     lines.append(f"[{role}] {content}")
 
                 transcript = "\n".join(lines)
@@ -508,7 +521,8 @@ class LoreConvoMemoryProvider(MemoryProvider):  # type: ignore
         def _save() -> None:
             try:
                 item_type = "decision" if target == "memory" else "open_question"
-                title = f"[hermes] memory {action}: {content[:80]}"
+                redact_text = _import_loreconvo("storage_core").redact_text
+                title = f"[hermes] memory {action}: {redact_text(content)[:80]}"
 
                 self._db.save_memory_item(
                     item_type=item_type,

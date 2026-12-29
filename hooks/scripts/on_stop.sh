@@ -3,6 +3,8 @@
 # Saves session state when the user halts execution mid-session.
 # Provides feature parity with claude-mem auto-capture.
 
+umask 077  # the folder and logs hold project names and session titles
+
 LOG="$HOME/.loreconvo/hook.log"
 mkdir -p "$(dirname "$LOG")"
 
