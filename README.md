@@ -317,7 +317,7 @@ recency reranking combined via RRF fusion. Finds sessions by meaning, not just k
 | Related-session discovery | Keyword co-occurrence | Embedding-based (BGE-small-en-v1.5) |
 | LLM async session summarization | -- | Yes (provider and model you choose, opt-in) |
 | Hybrid retrieval: vector + BM25 + recency reranking (`rebuild_index`) | -- | Yes (Pro) |
-| Cross-product document linking (`get_docs_for_session`, `session_link_doc`) | -- | Yes (also requires LoreDocs Pro) |
+| Cross-product document linking (`get_docs_for_session`, `session_link_doc`) | -- | Yes (automatic links also need LoreDocs Pro) |
 | Team memory -- export/merge sessions across machines | -- | Yes |
 | Anthropic managed-agent export (`export_for_anthropic`) | -- | Yes |
 
@@ -336,7 +336,7 @@ Check your current tier and usage with `get_tier`. Activate a Pro license with
 - **MEMORY.md auto-indexing**: Your project MEMORY.md is automatically indexed at session start and is searchable alongside regular sessions via `search_sessions`
 - **LLM async session summarization (Pro)**: Auto-saved sessions are upgraded to LLM-quality summaries in the background using the provider and model you choose. Opt in by setting `LORECONVO_SUMMARIZER_API_TYPE`, `LORECONVO_SUMMARIZER_MODEL` and `LORECONVO_SUMMARIZER_API_KEY`. A daily cap (`LORECONVO_SUMMARIZER_DAILY_CAP`, default 100) prevents runaway API spend. Pro tier only. The choice applies to all three summarization paths and can also live in the `summarizer` section of `~/.loreconvo/config.json` (INSTALL.md, "Choosing a summarizer provider"). A misconfigured or incomplete choice fails closed: nothing is sent anywhere.
 - **Embedding-based related session discovery (Pro)**: `get_related_sessions` automatically discovers sessions with similar content using BGE-small-en-v1.5 embeddings (cosine >= 0.75). Up to 10 bidirectional auto-links per save, same-project scoped. Free tier gets keyword co-occurrence links. Set `LORECONVO_EMBEDDING_LINKS=0` to disable embedding links.
-- **Cross-product document linking (Pro)**: Automatically discovers and links the LoreDocs documents most relevant to any session, and vice versa. Uses two new tools: `get_docs_for_session` and `session_link_doc`. Requires both LoreConvo Pro and LoreDocs Pro.
+- **Cross-product document linking (Pro)**: Automatically discovers and links the LoreDocs documents most relevant to any session, and vice versa. Uses two new tools: `get_docs_for_session` and `session_link_doc`. Both products must be installed. The two tools need LoreConvo Pro. Automatic links also need LoreDocs Pro, because they search the LoreDocs semantic index.
 - **Configurable tool groups**: Choose which groups of tools your assistant sees (`core`, `memory`, `graph`, `agents`, `admin`) with the `configure_tools` tool or `LORECONVO_TOOL_GROUPS`. All groups are on by default. See [Tool Groups](docs/mcp_tool_catalog.md#tool-groups-v01020).
 - **Local-first**: SQLite database, no cloud dependency, zero API costs
 
@@ -395,8 +395,8 @@ The table below shows the most commonly used ones -- see [MCP Tool Catalog](docs
 | `rebuild_index_status` | Poll the status of an in-progress rebuild_index operation (Pro) |
 | `loreconvo_onboard` | First-time setup wizard |
 | `get_dream_log` | View the consolidation activity log |
-| `get_docs_for_session` | Retrieve LoreDocs documents linked to a specific session (Pro -- requires LoreDocs Pro) |
-| `session_link_doc` | Manually create a link between a session and a LoreDocs document (Pro -- requires LoreDocs Pro) |
+| `get_docs_for_session` | Retrieve LoreDocs documents linked to a specific session (Pro) |
+| `session_link_doc` | Manually create a link between a session and a LoreDocs document (Pro) |
 | `pin_session` | Pin or unpin a session to exclude it from automated cleanup |
 | `get_anti_patterns` | List sessions tagged as anti-patterns (approaches to avoid) |
 | `tag_as_anti_pattern` | Tag a session as an anti-pattern so future recalls flag it |

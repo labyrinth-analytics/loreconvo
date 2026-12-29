@@ -607,8 +607,9 @@ Pinning can be disabled globally via `LORECONVO_DISABLE_PINNING=1` or
 
 ### get_docs_for_session
 
-Retrieve LoreDocs documents cross-linked to a LoreConvo session. Requires both
-LoreConvo Pro and LoreDocs Pro -- free-tier callers get an empty list back, not
+Retrieve LoreDocs documents cross-linked to a LoreConvo session. Requires
+LoreConvo Pro. Automatic links are only made when LoreDocs has Pro too, because
+they search its semantic index. Free-tier callers get an empty list back, not
 an error.
 
 **When Claude uses this tool:**
@@ -815,8 +816,8 @@ error instead of saving, because the environment variable overrides the file.
 | `rebuild_index` | Rebuild the LanceDB semantic search index (Pro; runs in background) |
 | `rebuild_index_status` | Check progress of a background semantic-index rebuild |
 | `loreconvo_onboard` | First-time setup wizard |
-| `get_docs_for_session` | Retrieve LoreDocs documents linked to a session (Pro -- requires LoreDocs Pro) |
-| `session_link_doc` | Manually link a session to a LoreDocs document (Pro -- requires LoreDocs Pro) |
+| `get_docs_for_session` | Retrieve LoreDocs documents linked to a session (Pro) |
+| `session_link_doc` | Manually link a session to a LoreDocs document (Pro) |
 | `get_anti_patterns` | Retrieve sessions tagged as anti-patterns (optionally filtered by keyword or project) |
 | `tag_as_anti_pattern` | Mark a session as an anti-pattern for future avoidance |
 | `untag_anti_pattern` | Remove an anti-pattern tag from a session |
