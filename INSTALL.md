@@ -193,7 +193,7 @@ agy plugin install ./antigravity
   "mcpServers": {
     "loreconvo": {
       "command": "uvx",
-      "args": ["--from", "loreconvo[server]==0.13.1", "loreconvo"],
+      "args": ["--from", "loreconvo[server]==0.13.2", "loreconvo"],
       "env": { "LORECONVO_PRO": "<your Pro key, or omit for Free>" }
     }
   }
@@ -923,7 +923,7 @@ If you see this banner, upgrade to the latest version:
 # Update your Claude Code config to pin the latest version
 claude mcp add --scope user \
   loreconvo -- \
-  uvx --from loreconvo[server]==0.13.1 loreconvo
+  uvx --from loreconvo[server]==0.13.2 loreconvo
 ```
 
 The pin above is the version current when this guide was generated; check `https://pypi.org/project/loreconvo/` for newer releases.

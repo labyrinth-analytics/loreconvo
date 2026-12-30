@@ -1,4 +1,4 @@
-# LoreConvo v0.13.1
+# LoreConvo v0.13.2
 
 [![LoreConvo MCP server](https://mcprush.com/badge/loreconvo-mcp/card.svg)](https://mcprush.com/to/loreconvo-mcp?ref=badge)
 [![labyrinth-analytics/loreconvo MCP server](https://glama.ai/mcp/servers/labyrinth-analytics/loreconvo/badges/score.svg)](https://glama.ai/mcp/servers/labyrinth-analytics/loreconvo)
@@ -493,73 +493,78 @@ The script auto-discovers the database at `~/.loreconvo/sessions.db` (or pass `-
 
 <!-- WHATS_NEW:START -->
 
-## v0.13.1 (2026-12-21)
+## v0.13.2 (2026-12-29)
+
+### Before you upgrade
+
+- **Linking a session to a LoreDocs document by hand now needs LoreConvo Pro**
+  everywhere. The documentation always listed `session_link_doc` as a Pro tool,
+  but the MCP server and the fallback script did not check for it. Links you
+  already made are kept. Linking sessions to each other is still free.
+- **Hermes users with a Pro key:** Hermes now uses only the key set in the
+  active Hermes profile. If Hermes was picking up a key saved by another
+  LoreConvo install, set `LORECONVO_PRO` in that profile's `.env` file.
+- **If you built something that reads LoreConvo's replies:** more tools now put
+  a short marker before and after text that comes from saved sessions. Allow for
+  it if you compare that text with an exact value. Exports, the fallback script
+  and the CLI are unchanged.
 
 ### Added
 
-- Pro: a correcting-dream pass checks your open decisions and open questions
-  against sessions saved later. It suggests which ones were reversed, answered,
-  dropped or duplicated, and quotes the session text behind each suggestion.
-  Nothing changes until you apply a suggestion. Dry run is the default and makes
-  no request. A real run sends session excerpts to the summarizer backend you
-  configured, using your key. Runs are limited to 10 requests and 120 seconds,
-  and the cost is not capped. Listing and dismissing or applying suggestions
-  work on every tier. The MCP tools are `run_correcting_dream`,
-  `list_dream_proposals` and `resolve_dream_proposal`; the CLI commands are
-  `run-correcting-dream`, `list-dream-proposals` and `resolve-dream-proposal`.
-  See the README section "Correcting-dream pass" and the CLI reference.
-- LoreConvo now checks once at startup whether a newer version has been
-  released. If one has, it writes a single line to the server log that shows
-  how to update your version pin. The check is a plain request to PyPI and
-  sends no information about you. It runs in the background, so it never slows
-  startup. To turn it off, set `LORECONVO_DISABLE_UPDATE_CHECK=1`. INSTALL.md,
-  "Update check", has the details.
-- Conversation text is now captured for Codex sessions too. When you save a
-  session from inside Codex, LoreConvo reads that Codex conversation and stores
-  its text, through the MCP tools, the CLI, the session hooks and the fallback
-  script alike; `verbatim backfill` can add it for Codex sessions saved
-  earlier. Antigravity capture is not switched on yet and will follow in a
-  later release.
-- The fallback script can now update a saved session in place, delete a
-  session, link sessions to LoreDocs documents, and run the correcting-dream
-  pass, matching the MCP tools.
+- Periodic snapshots for the Claude Code plugin. Set
+  `LORECONVO_CAPTURE_INTERVAL` to a number of tool calls, for example `25`, and
+  LoreConvo saves the running session every that many calls. It is off by
+  default. INSTALL.md, "Periodic Snapshots", explains what it costs to leave on.
 
 ### Changed
 
-- Summaries need an explicit provider and model. Set
-  `LORECONVO_SUMMARIZER_API_TYPE` (`anthropic`, `openai`, `openrouter`,
-  `ollama` or `openai-compatible`) and `LORECONVO_SUMMARIZER_MODEL`, plus a key
-  where the provider needs one. A partial or conflicting setting sends nothing.
-  If you only set `LORECONVO_ANTHROPIC_API_KEY`, summaries keep working as
-  before but log a deprecation warning; that fallback ends no earlier than
-  2027-03-21. INSTALL.md, "Choosing a summarizer provider", has the details.
-- Hermes users: each Hermes profile now gets its own session store by
-  default. Your existing sessions are not deleted. To keep using the shared
-  store, set `LORECONVO_HERMES_SHARED_STORE=1`, or follow "Migrating from the
-  shared store" in INSTALL.md.
-- The built-in local summarizer (`ollama-local`) now uses the `gemma4` model by
-  default. Run `ollama pull gemma4` first, or set your own model.
-- Rebuilding the semantic search index is now incremental: unchanged sessions
-  are reused instead of re-embedded, so large stores rebuild much faster and
-  finish completely.
-- The licence check for revoked Pro keys now always runs at startup; the
-  old setting that switched it off is no longer read.
-- Install and troubleshooting commands shown by LoreConvo now name an exact
-  version instead of installing whatever is newest.
+- Text recalled from old sessions is now marked as past notes, not instructions,
+  in more tools and in Hermes. This helps your assistant avoid acting on
+  something an old session happened to say. The marker is also much shorter, so
+  recalled text uses less of your context.
+- In Hermes, `vault_suggest` no longer asks for Pro. It is free, as it already
+  was elsewhere.
+- Hermes now lists only the tools it can run. Deleting a session and the
+  correcting-dream tools never worked there, so they are no longer offered. They
+  still work through the MCP server.
 
 ### Fixed
 
-- The local summarizer no longer times out on long sessions, and custom
-  summarizer backends can now turn model thinking off and set the context
-  size.
-- Summaries are no longer cut off part way through. A reply that hits the
-  length limit is rejected and the original text is kept instead.
-- A save made by an agent briefing can no longer overwrite a session's real
-  summary with a briefing-only one.
-- Secret redaction now catches temporary AWS access key IDs (the `ASIA`
-  prefix) as well as permanent ones.
-- Recall now correctly hides a decision that was later replaced, even when
-  newer sessions mention it.
+- **Hermes: saved details could be lost.** In earlier versions, saving a session
+  from Hermes could drop its decisions, files, open questions, dates and notes,
+  and `save_memory_item` could report success but store an empty item. Both now
+  save everything. Details lost this way cannot be recovered, so check anything
+  important you saved from Hermes. Other clients were not affected.
+- Hermes: eleven tools that had stopped working are back, including
+  `update_session`, `link_sessions`, `create_project` and `query_memory_items`.
+- Hermes: search and recall tools now follow the filters and limits you give
+  them. An option a tool does not support returns an error instead of being
+  ignored.
+- Hermes now waits up to five seconds for unfinished saves when it closes.
+- Decisions from a session saved with a date but no timezone, such as
+  `2026-12-28`, are now tracked and shown with the right status. The date is
+  read as your local time. To add decisions from sessions you already saved, go
+  to the LoreConvo plugin folder
+  (`~/.claude/plugins/cache/labyrinth-analytics-claude-plugins/loreconvo/0.13.2`)
+  and run
+  `uvx --from loreconvo==0.13.2 python scripts/save_to_loreconvo.py --backfill-decisions`.
+  That only shows a count. Run it again with `--apply` to add them; it makes a
+  backup of your database first.
+- When you resume a session that already had an AI summary, LoreConvo now writes
+  a new one that covers the new messages. Before, the summary was replaced with
+  basic text and never redone. A session with no new messages is not summarized
+  again, so you are not charged for the same summary twice.
+- Reaching your daily summary limit no longer counts as a failed attempt, so
+  those sessions can still get a summary later.
+- Pro: automatic memory consolidation at the end of a session now runs. It is
+  off unless you set `LORECONVO_PROACTIVE_MIN_SIGNALS`; before this release it
+  stopped with an error every time. Sessions without a project can now be
+  consolidated too.
+- Projects in folders with capital letters in their name now load their past
+  sessions, digest and instructions when a session starts. Before, LoreConvo
+  could save those sessions but not find them again at the next start. Sessions
+  you already saved are found again after you upgrade. If you had the same
+  project under two spellings, they are now one project.
 
 <!-- WHATS_NEW:END -->
 

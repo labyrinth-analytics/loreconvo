@@ -4,6 +4,79 @@ What changed in each release, written for users (not developers).
 
 ---
 
+## v0.13.2 (2026-12-29)
+
+### Before you upgrade
+
+- **Linking a session to a LoreDocs document by hand now needs LoreConvo Pro**
+  everywhere. The documentation always listed `session_link_doc` as a Pro tool,
+  but the MCP server and the fallback script did not check for it. Links you
+  already made are kept. Linking sessions to each other is still free.
+- **Hermes users with a Pro key:** Hermes now uses only the key set in the
+  active Hermes profile. If Hermes was picking up a key saved by another
+  LoreConvo install, set `LORECONVO_PRO` in that profile's `.env` file.
+- **If you built something that reads LoreConvo's replies:** more tools now put
+  a short marker before and after text that comes from saved sessions. Allow for
+  it if you compare that text with an exact value. Exports, the fallback script
+  and the CLI are unchanged.
+
+### Added
+
+- Periodic snapshots for the Claude Code plugin. Set
+  `LORECONVO_CAPTURE_INTERVAL` to a number of tool calls, for example `25`, and
+  LoreConvo saves the running session every that many calls. It is off by
+  default. INSTALL.md, "Periodic Snapshots", explains what it costs to leave on.
+
+### Changed
+
+- Text recalled from old sessions is now marked as past notes, not instructions,
+  in more tools and in Hermes. This helps your assistant avoid acting on
+  something an old session happened to say. The marker is also much shorter, so
+  recalled text uses less of your context.
+- In Hermes, `vault_suggest` no longer asks for Pro. It is free, as it already
+  was elsewhere.
+- Hermes now lists only the tools it can run. Deleting a session and the
+  correcting-dream tools never worked there, so they are no longer offered. They
+  still work through the MCP server.
+
+### Fixed
+
+- **Hermes: saved details could be lost.** In earlier versions, saving a session
+  from Hermes could drop its decisions, files, open questions, dates and notes,
+  and `save_memory_item` could report success but store an empty item. Both now
+  save everything. Details lost this way cannot be recovered, so check anything
+  important you saved from Hermes. Other clients were not affected.
+- Hermes: eleven tools that had stopped working are back, including
+  `update_session`, `link_sessions`, `create_project` and `query_memory_items`.
+- Hermes: search and recall tools now follow the filters and limits you give
+  them. An option a tool does not support returns an error instead of being
+  ignored.
+- Hermes now waits up to five seconds for unfinished saves when it closes.
+- Decisions from a session saved with a date but no timezone, such as
+  `2026-12-28`, are now tracked and shown with the right status. The date is
+  read as your local time. To add decisions from sessions you already saved, go
+  to the LoreConvo plugin folder
+  (`~/.claude/plugins/cache/labyrinth-analytics-claude-plugins/loreconvo/0.13.2`)
+  and run
+  `uvx --from loreconvo==0.13.2 python scripts/save_to_loreconvo.py --backfill-decisions`.
+  That only shows a count. Run it again with `--apply` to add them; it makes a
+  backup of your database first.
+- When you resume a session that already had an AI summary, LoreConvo now writes
+  a new one that covers the new messages. Before, the summary was replaced with
+  basic text and never redone. A session with no new messages is not summarized
+  again, so you are not charged for the same summary twice.
+- Reaching your daily summary limit no longer counts as a failed attempt, so
+  those sessions can still get a summary later.
+- Pro: automatic memory consolidation at the end of a session now runs. It is
+  off unless you set `LORECONVO_PROACTIVE_MIN_SIGNALS`; before this release it
+  stopped with an error every time. Sessions without a project can now be
+  consolidated too.
+- Projects in folders with capital letters in their name now load their past
+  sessions, digest and instructions when a session starts. Before, LoreConvo
+  could save those sessions but not find them again at the next start. Sessions
+  you already saved are found again after you upgrade. If you had the same
+  project under two spellings, they are now one project.
+
 ## v0.13.1 (2026-12-21)
 
 ### Added

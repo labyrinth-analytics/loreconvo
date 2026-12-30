@@ -1,6 +1,6 @@
 # LoreConvo Changelog
 
-## Unreleased
+## v0.13.2 (2026-12-29)
 
 ### Fixed
 
